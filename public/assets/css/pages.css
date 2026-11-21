@@ -1,0 +1,26 @@
+/* Static pages: privacy, terms, offline, 404. Builds on app.css tokens. */
+.page-doc { max-width: 760px; margin: 0 auto; padding: calc(20px + var(--safe-t)) 20px 60px; }
+.page-doc__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 36px; }
+.page-doc__brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; }
+.page-doc__brand .logo-word { height: 13px; }
+.page-doc h1 { font-size: var(--fs-h1); letter-spacing: -0.03em; }
+.page-doc .lead { margin-top: 10px; color: var(--text-2); font-size: var(--fs-lead); max-width: 60ch; }
+.page-doc .review { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 24px 0 8px; padding: 14px 16px; border-radius: var(--r-field); background: var(--amber-soft); color: var(--ink-2); font-size: var(--fs-md); }
+.page-doc h2 { margin: 36px 0 10px; font-size: var(--fs-h3); }
+.page-doc p,
+.page-doc li { max-width: 68ch; color: var(--text-2); line-height: 1.65; }
+.page-doc p + p { margin-top: 12px; }
+.page-doc ul { padding-left: 20px; margin: 10px 0 0; }
+.page-doc li + li { margin-top: 6px; }
+.page-doc .toc { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.page-doc .toc a { padding: 6px 12px; border-radius: var(--r-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--fs-sm); font-weight: 600; text-decoration: none; }
+.page-doc .toc a:hover { box-shadow: inset 0 0 0 1px var(--line-3); }
+.page-doc h2 { scroll-margin-top: 20px; }
+
+.center-page { display: grid; place-items: center; min-height: 100dvh; padding: 24px 16px; text-align: center; background: var(--stage-0); color: var(--on-stage); }
+.center-page__inner { display: grid; justify-items: center; gap: 14px; max-width: 460px; }
+.center-page h1 { font-size: clamp(2rem, 1.6rem + 2vw, 3rem); letter-spacing: -0.03em; }
+.center-page p { color: var(--on-stage-2); }
+.center-page .hexring { width: 160px; }
+.center-page__num { position: absolute; inset: 0; display: grid; place-items: center; font-size: 2.6rem; font-weight: 600; font-stretch: 76%; font-variation-settings: "wdth" 76; }
+.center-page .credit { color: var(--on-stage-3); }
