@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Invoice | HEXAGON</title>
+  <meta name="description" content="Your HEXAGON invoice or receipt, with payment details.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#07080a">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
+  <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="images/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&display=swap">
+  <link rel="stylesheet" href="css/app.css?v=1.9.0">
+  <link rel="stylesheet" href="css/customer.css?v=1.9.0">
+  <style>
+    .inv-top { background: var(--stage-0); color: var(--on-stage); padding: calc(18px + var(--safe-t)) 20px 72px; }
+    .inv-top__in { max-width: 780px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .inv-top .logo-mark { width: 28px; } .inv-top .logo-word { height: 14px; }
+    @media (max-width: 380px) { .inv-top { padding-left: 16px; padding-right: 16px; } .inv-top .logo-word { display: none; } }
+    .inv-main { max-width: 780px; margin: -52px auto 0; padding: 0 16px 40px; }
+    .inv-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
+  </style>
+</head>
+<body>
+  <header class="inv-top">
+    <div class="inv-top__in">
+      <span style="display:flex;gap:10px;align-items:center"><span class="logo-mark" aria-hidden="true"></span><span class="logo-word" role="img" aria-label="HEXAGON"></span></span>
+      <span style="display:flex;gap:8px;align-items:center"><span class="pill" id="inv-status">Invoice</span><a class="icon-btn icon-btn--wa" id="inv-wa" href="https://wa.me/923399111297" target="_blank" rel="noopener" aria-label="Message HEXAGON on WhatsApp"><svg class="ic" aria-hidden="true"><use href="#i-whatsapp-logo"></use></svg></a></span>
+    </div>
+  </header>
+  <main class="inv-main" id="main">
+    <h1 class="sr-only" id="inv-title">HEXAGON invoice</h1>
+    <div id="inv-body"><div class="skel skel--stage" aria-busy="true" aria-label="Loading invoice"></div></div>
+    <p class="credit">Designed &amp; Developed with <svg viewBox="0 0 256 256" aria-hidden="true" focusable="false"><path d="M178 40c-20.6 0-38.5 9.5-50 25.3C116.5 49.5 98.6 40 78 40a62 62 0 0 0-62 62c0 70 103.6 126.9 108 129.3a8 8 0 0 0 8 0C136.4 228.9 240 172 240 102a62 62 0 0 0-62-62Z"/></svg><span class="sr-only">love</span> by Fast Webs</p>
+  </main>
+
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
+  <script src="js/icons.js?v=1.9.0"></script>
+  <script src="js/core.js?v=1.9.0"></script>
+  <script>
+    /* Read-only invoice opened from a WhatsApp link: invoice.html?n=<number>&t=<token>. No sign-in. */
+    (function ($) {
+      'use strict';
+      HX.injectIcons();
+      HX.theme.apply();
+      var q = new URLSearchParams(location.search);
+      var $b = $('#inv-body');
+      HX.get('invoice.view', { n: q.get('n') || '', t: q.get('t') || '' }, { quiet: true }).then(function (r) {
+        var inv = r.invoice;
+        var b = r.business;
+        var paid = inv.status === 'paid';
+        document.title = (paid ? 'Receipt ' : 'Invoice ') + inv.number + ' | HEXAGON';
+        $('#inv-title').text((paid ? 'Receipt ' : 'Invoice ') + inv.number);
+        $('#inv-status').html('<span class="led ' + (paid ? '' : inv.overdue ? 'led--stop' : 'led--amber') + '"></span>' + (paid ? 'Paid' : inv.overdue ? 'Overdue' : 'Due ' + HX.esc(HX.fmt.date(inv.due_date))));
+        var wa = 'Hi HEXAGON! ' + (paid ? 'About receipt ' : 'I have paid invoice ') + inv.number + (paid ? '.' : ' (' + HX.fmt.money(inv.total).replace(' ', ' ') + '). Here is the payment screenshot.');
+        $('#inv-wa').attr('href', HX.wa(wa, b.whatsapp));
+        var pay = '';
+        if (!paid) {
+          var items = [];
+          if (b.pay_bank) { items.push(['Bank transfer', b.pay_bank]); }
+          if (b.pay_jazzcash) { items.push(['JazzCash', b.pay_jazzcash]); }
+          if (b.pay_easypaisa) { items.push(['Easypaisa', b.pay_easypaisa]); }
+          pay = '<section class="card" style="margin-top:18px"><h2 class="card__title" style="margin-bottom:6px">How to pay</h2><div class="paybox">' + items.map(function (it) {
+            return '<div class="paybox__item"><div style="flex:1;min-width:0"><div class="paybox__label">' + HX.esc(it[0]) + '</div><div class="paybox__value">' + HX.esc(it[1]) + '</div></div></div>';
+          }).join('') + '<div class="paybox__item"><div><div class="paybox__label">Cash</div><div class="paybox__value">Welcome too</div></div></div></div>' +
+            '<a class="btn btn--wa btn--block" style="margin-top:14px" href="' + HX.esc(HX.wa(wa, b.whatsapp)) + '" target="_blank" rel="noopener">' + HX.icon('whatsapp-logo') + 'Send payment screenshot</a></section>';
+        }
+        $b.html('<div class="doc-frame">' + HX.invoiceDoc(inv, b, r.methods) + '</div>' +
+          '<div class="inv-actions"><button type="button" class="btn" id="inv-print">' + HX.icon('printer', 'ic--s') + 'Print or save as PDF</button></div>' + pay);
+        $('#inv-print').on('click', function () { HX.print(HX.invoiceDoc(inv, b, r.methods)); });
+      }, function (err) {
+        $('#inv-status').text('Not found');
+        $b.html('<div class="card">' + HX.empty({ icon: 'receipt', title: 'This link doesn’t open an invoice', text: err.message, action: '<a class="btn btn--wa" href="' + HX.esc(HX.wa('Hi HEXAGON! My invoice link is not opening. Please send it again.')) + '" target="_blank" rel="noopener">' + HX.icon('whatsapp-logo') + 'Ask HEXAGON</a>' }) + '</div>');
+      });
+    })(jQuery);
+  </script>
+</body>
+</html>

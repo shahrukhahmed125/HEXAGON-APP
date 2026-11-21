@@ -1,0 +1,23 @@
+{
+  "name": "HEXAGON",
+  "short_name": "HEXAGON",
+  "description": "Daily car care in Karachi: today’s clean with before and after photos, your schedule, perks and invoices.",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07080a",
+  "theme_color": "#07080a",
+  "lang": "en",
+  "categories": ["lifestyle", "utilities"],
+  "icons": [
+    { "src": "images/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "images/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "images/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Today", "url": "./customer.html#today", "icons": [{ "src": "images/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Staff list", "url": "./employee.html#today", "icons": [{ "src": "images/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

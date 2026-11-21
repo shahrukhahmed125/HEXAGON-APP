@@ -1,0 +1,15 @@
+# HEXAGON app: only the sign-in and legal pages are public.
+User-agent: *
+Allow: /$
+Allow: /index.html
+Allow: /privacy.html
+Allow: /terms.html
+Disallow: /api/
+Disallow: /data/
+Disallow: /customer.html
+Disallow: /employee.html
+Disallow: /admin.html
+Disallow: /install.php
+Disallow: /invoice.html
+
+Sitemap: https://app.hexagoncarcare.pk/sitemap.xml
