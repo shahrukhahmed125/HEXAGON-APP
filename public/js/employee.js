@@ -8,7 +8,7 @@
   var S = { home: null, date: null, filter: 'all', supTeam: +HX.store.get('hx-sup-team', 0) || null, supTab: 'day' };
   var REASONS = ['Keys not available', 'Car was locked', 'Customer asked to skip', 'Not enough time'];
 
-  HX.boot('employee').then(function (me) {
+  HX.boot(['employee', 'supervisor']).then(function (me) {
     $('#hello').text(HX.greeting());
     $('#who').text(me.user.name);
     HX.watchTopbar();

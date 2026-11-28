@@ -57,7 +57,7 @@ Route::prefix('customer/data')->name('customer.data.')->middleware(['auth', 'rol
 });
 
 // Employee data endpoints (JSON for JavaScript)
-Route::prefix('employee/data')->name('employee.data.')->middleware(['auth', 'role:employee'])->group(function () {
+Route::prefix('employee/data')->name('employee.data.')->middleware(['auth', 'role:employee|supervisor'])->group(function () {
     Route::get('/home', [EmployeeApiController::class, 'home'])->name('home');
     Route::post('/clock', [EmployeeApiController::class, 'clock'])->name('clock');
     Route::get('/attendance', [EmployeeApiController::class, 'attendance'])->name('attendance');
@@ -176,7 +176,7 @@ Route::middleware(['auth', 'role:customer'])->prefix('customer')->name('customer
 });
 
 // Employee page routes
-Route::middleware(['auth', 'role:employee'])->prefix('employee')->name('employee.')->group(function () {
+Route::middleware(['auth', 'role:employee|supervisor'])->prefix('employee')->name('employee.')->group(function () {
     Route::get('/dashboard', [EmployeeController::class, 'dashboard'])->name('dashboard');
     Route::get('/today', [EmployeeController::class, 'today'])->name('today');
     Route::get('/clock', [EmployeeController::class, 'clock'])->name('clock');

@@ -433,7 +433,8 @@
           w.location.replace('/?next=' + encodeURIComponent(w.location.pathname + w.location.hash));
           return new Promise(function () {});
         }
-        if (me.user.role !== role) {
+        var allowed = Array.isArray(role) ? role : [role];
+        if (allowed.indexOf(me.user.role) === -1) {
           // Redirect to appropriate dashboard based on role
           var roleMap = {
             'admin': '/admin/dashboard',
