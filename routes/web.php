@@ -6,7 +6,6 @@ use App\Http\Controllers\AdminController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\EmployeeController;
 use App\Http\Controllers\SupervisorController;
-use App\Http\Controllers\Api\ApiController;
 use App\Http\Controllers\Api\AuthApiController;
 use App\Http\Controllers\Api\CustomerApiController;
 use App\Http\Controllers\Api\EmployeeApiController;
@@ -18,10 +17,10 @@ use App\Http\Controllers\Api\FileApiController;
 // Authentication routes
 Route::get('/', [AuthController::class, 'login'])->name('login');
 Route::post('/login', [AuthController::class, 'authenticate'])->name('authenticate');
-Route::get('/logout', [AuthController::class, 'logout'])->name('logout')->middleware('auth');
+Route::post('/logout', [AuthController::class, 'logout'])->name('logout')->middleware('auth');
 
-// API routes for JavaScript - Auth
-Route::prefix('api/auth')->name('api.auth.')->middleware('web')->group(function () {
+// Auth data endpoints (JSON for JavaScript)
+Route::prefix('auth')->name('auth.')->group(function () {
     Route::get('/me', [AuthApiController::class, 'me'])->name('me');
     Route::post('/login', [AuthApiController::class, 'login'])->name('login');
     Route::post('/logout', [AuthApiController::class, 'logout'])->name('logout')->middleware('auth');
@@ -30,8 +29,8 @@ Route::prefix('api/auth')->name('api.auth.')->middleware('web')->group(function 
     Route::post('/password', [AuthApiController::class, 'password'])->name('password')->middleware('auth');
 });
 
-// API routes for JavaScript - Customer
-Route::prefix('api/customer')->name('api.customer.')->middleware(['web', 'auth', 'role:customer'])->group(function () {
+// Customer data endpoints (JSON for JavaScript)
+Route::prefix('customer/data')->name('customer.data.')->middleware(['auth', 'role:customer'])->group(function () {
     Route::get('/home', [CustomerApiController::class, 'home'])->name('home');
     Route::get('/visit/{id}', [CustomerApiController::class, 'visit'])->name('visit');
     Route::get('/calendar', [CustomerApiController::class, 'calendar'])->name('calendar');
@@ -57,8 +56,8 @@ Route::prefix('api/customer')->name('api.customer.')->middleware(['web', 'auth',
     Route::get('/profile', [CustomerApiController::class, 'profile'])->name('profile');
 });
 
-// API routes for JavaScript - Employee
-Route::prefix('api/employee')->name('api.employee.')->middleware(['web', 'auth', 'role:employee'])->group(function () {
+// Employee data endpoints (JSON for JavaScript)
+Route::prefix('employee/data')->name('employee.data.')->middleware(['auth', 'role:employee'])->group(function () {
     Route::get('/home', [EmployeeApiController::class, 'home'])->name('home');
     Route::post('/clock', [EmployeeApiController::class, 'clock'])->name('clock');
     Route::get('/attendance', [EmployeeApiController::class, 'attendance'])->name('attendance');
@@ -72,10 +71,36 @@ Route::prefix('api/employee')->name('api.employee.')->middleware(['web', 'auth',
     Route::post('/pressure', [EmployeeApiController::class, 'pressure'])->name('pressure');
 });
 
-// API routes for JavaScript - Admin
-Route::prefix('api/admin')->name('api.admin.')->middleware(['web', 'auth', 'role:admin'])->group(function () {
+// Admin data endpoints (JSON for JavaScript)
+Route::prefix('admin/data')->name('admin.data.')->middleware(['auth', 'role:admin'])->group(function () {
     Route::get('/dashboard', [AdminApiController::class, 'dashboard'])->name('dashboard');
+    Route::get('/board', [AdminApiController::class, 'board'])->name('board');
     Route::get('/areas', [AdminApiController::class, 'areas'])->name('areas');
+    Route::get('/requests', [AdminApiController::class, 'requests'])->name('requests');
+    Route::post('/requests/leave', [AdminApiController::class, 'leaveDecide'])->name('leave.decide');
+    Route::post('/requests/night', [AdminApiController::class, 'nightDecide'])->name('night.decide');
+    Route::post('/requests/complaints/resolve', [AdminApiController::class, 'complaintResolve'])->name('complaints.resolve');
+    Route::get('/attendance', [AdminApiController::class, 'attendance'])->name('attendance');
+    Route::get('/attendance/month', [AdminApiController::class, 'attendanceMonth'])->name('attendance.month');
+    Route::post('/attendance/edit', [AdminApiController::class, 'attendanceEdit'])->name('attendance.edit');
+    Route::get('/employees', [AdminApiController::class, 'employeesIndex'])->name('employees.index');
+    Route::get('/employees/{id}', [AdminApiController::class, 'employeesShow'])->name('employees.show');
+    Route::post('/employees', [AdminApiController::class, 'employeesStore'])->name('employees.store');
+    Route::get('/sites', [AdminApiController::class, 'sitesIndex'])->name('sites.index');
+    Route::post('/sites', [AdminApiController::class, 'sitesStore'])->name('sites.store');
+    Route::post('/teams', [AdminApiController::class, 'teamsStore'])->name('teams.store');
+    Route::get('/visits/{id}', [AdminApiController::class, 'visitsShow'])->name('visits.show');
+    Route::post('/cars', [AdminApiController::class, 'carsStore'])->name('cars.store');
+    Route::post('/customers/quick', [AdminApiController::class, 'customersQuick'])->name('customers.quick');
+    Route::get('/partners', [AdminApiController::class, 'partnersIndex'])->name('partners.index');
+    Route::post('/partners', [AdminApiController::class, 'partnersStore'])->name('partners.store');
+    Route::get('/perfumes', [AdminApiController::class, 'perfumesIndex'])->name('perfumes.index');
+    Route::post('/perfumes', [AdminApiController::class, 'perfumesStore'])->name('perfumes.store');
+    Route::get('/admins', [AdminApiController::class, 'adminsIndex'])->name('admins.index');
+    Route::post('/admins', [AdminApiController::class, 'adminsStore'])->name('admins.store');
+    Route::get('/audit', [AdminApiController::class, 'audit'])->name('audit');
+    Route::post('/advances', [AdminApiController::class, 'advancesStore'])->name('advances.store');
+    Route::post('/payroll/pay', [AdminApiController::class, 'payrollPay'])->name('payroll.pay');
     Route::get('/customers', [AdminApiController::class, 'customersIndex'])->name('customers.index');
     Route::get('/customers/{id}', [AdminApiController::class, 'customersShow'])->name('customers.show');
     Route::post('/customers', [AdminApiController::class, 'customersStore'])->name('customers.store');
@@ -87,6 +112,7 @@ Route::prefix('api/admin')->name('api.admin.')->middleware(['web', 'auth', 'role
     Route::post('/cars/{id}/slot', [AdminApiController::class, 'carsSlot'])->name('cars.slot');
     Route::get('/sites/{id}/slots', [AdminApiController::class, 'sitesSlots'])->name('sites.slots');
     Route::post('/sites/{id}/delete', [AdminApiController::class, 'sitesDelete'])->name('sites.delete');
+    Route::get('/invoices/prefill', [AdminApiController::class, 'invoicesPrefill'])->name('invoices.prefill');
     Route::get('/invoices/{id}', [AdminApiController::class, 'invoicesShow'])->name('invoices.show');
     Route::get('/invoices', [AdminApiController::class, 'invoicesIndex'])->name('invoices.index');
     Route::post('/invoices', [AdminApiController::class, 'invoicesStore'])->name('invoices.store');
@@ -95,7 +121,6 @@ Route::prefix('api/admin')->name('api.admin.')->middleware(['web', 'auth', 'role
     Route::post('/invoices/{id}/wa-sent', [AdminApiController::class, 'invoicesWaSent'])->name('invoices.wa_sent');
     Route::post('/invoices/{id}/waive-fees', [AdminApiController::class, 'invoicesWaiveFees'])->name('invoices.waive_fees');
     Route::post('/invoices/{id}/void', [AdminApiController::class, 'invoicesVoid'])->name('invoices.void');
-    Route::get('/invoices/prefill', [AdminApiController::class, 'invoicesPrefill'])->name('invoices.prefill');
     Route::get('/payroll', [AdminApiController::class, 'payroll'])->name('payroll');
     Route::post('/payroll/adjust', [AdminApiController::class, 'payrollAdjust'])->name('payroll.adjust');
     Route::post('/payroll/reopen', [AdminApiController::class, 'payrollReopen'])->name('payroll.reopen');
@@ -112,26 +137,25 @@ Route::prefix('api/admin')->name('api.admin.')->middleware(['web', 'auth', 'role
     Route::get('/backup', [AdminApiController::class, 'backup'])->name('backup');
 });
 
-// API routes for JavaScript - Notifications
-Route::prefix('api/notifications')->name('api.notifications.')->middleware(['web', 'auth'])->group(function () {
+// Notification endpoints (JSON for JavaScript)
+Route::prefix('notifications')->name('notifications.')->middleware('auth')->group(function () {
     Route::get('/', [NotificationApiController::class, 'index'])->name('index');
     Route::post('/read', [NotificationApiController::class, 'read'])->name('read');
     Route::get('/count', [NotificationApiController::class, 'count'])->name('count');
 });
 
-// API routes for JavaScript - Push Notifications
-Route::prefix('api/push')->name('api.push.')->middleware(['web', 'auth'])->group(function () {
+// Push notification endpoints (JSON for JavaScript)
+Route::prefix('push')->name('push.')->middleware('auth')->group(function () {
     Route::get('/key', [PushApiController::class, 'key'])->name('key');
     Route::post('/subscribe', [PushApiController::class, 'subscribe'])->name('subscribe');
     Route::post('/unsubscribe', [PushApiController::class, 'unsubscribe'])->name('unsubscribe');
 });
 
-// API routes for JavaScript - File Upload
-Route::prefix('api')->name('api.')->middleware(['web', 'auth'])->group(function () {
-    Route::post('/upload', [FileApiController::class, 'upload'])->name('upload');
-});
+// File upload endpoint (JSON for JavaScript)
+Route::post('/upload', [FileApiController::class, 'upload'])->name('upload')->middleware('auth');
+Route::get('/file/{id}', [FileApiController::class, 'show'])->name('file.show')->middleware('auth');
 
-// Admin routes (page navigation)
+// Admin page routes
 Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/dashboard', [AdminController::class, 'dashboard'])->name('dashboard');
     Route::get('/overview', [AdminController::class, 'overview'])->name('overview');
@@ -141,7 +165,7 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
     Route::get('/settings', [AdminController::class, 'settings'])->name('settings');
 });
 
-// Customer routes (page navigation)
+// Customer page routes
 Route::middleware(['auth', 'role:customer'])->prefix('customer')->name('customer.')->group(function () {
     Route::get('/dashboard', [CustomerController::class, 'dashboard'])->name('dashboard');
     Route::get('/today', [CustomerController::class, 'today'])->name('today');
@@ -151,7 +175,7 @@ Route::middleware(['auth', 'role:customer'])->prefix('customer')->name('customer
     Route::get('/profile', [CustomerController::class, 'profile'])->name('profile');
 });
 
-// Employee routes (page navigation)
+// Employee page routes
 Route::middleware(['auth', 'role:employee'])->prefix('employee')->name('employee.')->group(function () {
     Route::get('/dashboard', [EmployeeController::class, 'dashboard'])->name('dashboard');
     Route::get('/today', [EmployeeController::class, 'today'])->name('today');
@@ -160,7 +184,7 @@ Route::middleware(['auth', 'role:employee'])->prefix('employee')->name('employee
     Route::get('/profile', [EmployeeController::class, 'profile'])->name('profile');
 });
 
-// Supervisor routes (page navigation)
+// Supervisor page routes
 Route::middleware(['auth', 'role:supervisor'])->prefix('supervisor')->name('supervisor.')->group(function () {
     Route::get('/dashboard', [SupervisorController::class, 'dashboard'])->name('dashboard');
     Route::get('/teams', [SupervisorController::class, 'teams'])->name('teams');

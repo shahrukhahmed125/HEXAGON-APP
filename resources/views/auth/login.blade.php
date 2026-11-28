@@ -119,7 +119,7 @@
         </form>
 
         <p class="auth__alt">Forgot your password or code? <a href="https://wa.me/923399111297?text=Hi%20HEXAGON!%20I%20need%20a%20new%20setup%20code%20for%20the%20app." target="_blank" rel="noopener">Message us on WhatsApp</a> for a new one.</p>
-        <p class="auth__alt t-xs" style="margin-top:28px"><a href="privacy.html">Privacy</a> &nbsp;&middot;&nbsp; <a href="terms.html">Terms</a></p>
+        <p class="auth__alt t-xs" style="margin-top:28px"><a href="/privacy.html">Privacy</a> &nbsp;&middot;&nbsp; <a href="/terms.html">Terms</a></p>
         <p class="credit">Designed &amp; Developed with <svg viewBox="0 0 256 256" aria-hidden="true" focusable="false"><path d="M178 40c-20.6 0-38.5 9.5-50 25.3C116.5 49.5 98.6 40 78 40a62 62 0 0 0-62 62c0 70 103.6 126.9 108 129.3a8 8 0 0 0 8 0C136.4 228.9 240 172 240 102a62 62 0 0 0-62-62Z"/></svg><span class="sr-only">love</span> by Fast Webs</p>
       </div>
     </main>

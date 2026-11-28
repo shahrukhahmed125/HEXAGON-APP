@@ -16,11 +16,12 @@
   var next = (function () {
     var m = w.location.search.match(/[?&]next=([^&]+)/);
     var v = m ? decodeURIComponent(m[1]) : '';
-    return /^(customer|employee|admin)\.html(#[\w\/-]*)?$/.test(v) ? v : '';
+    return /^\/(admin|customer|employee|supervisor)(\/|$|#|\?)/.test(v) ? v : '';
   })();
 
   function goHome(user, home) {
-    var target = next && next.indexOf(user.role + '.html') === 0 ? next : (home || user.role + '.html');
+    var dash = '/' + user.role + '/dashboard';
+    var target = next && next.indexOf('/' + user.role + '/') === 0 ? next : (home || dash);
     w.location.replace(target);
   }
 

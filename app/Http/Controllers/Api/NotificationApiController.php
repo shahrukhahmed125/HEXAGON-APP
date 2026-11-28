@@ -5,76 +5,100 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class NotificationApiController extends Controller
 {
     public function index(Request $request)
     {
-        // Demonstration data
-        $notifications = [
-            [
-                'id' => 1,
-                'type' => 'visit',
-                'title' => 'New visit scheduled',
-                'message' => 'John Doe has scheduled a visit for tomorrow at 10:00 AM',
-                'read' => false,
-                'created_at' => now()->subHours(2)->format('Y-m-d H:i:s'),
-            ],
-            [
-                'id' => 2,
-                'type' => 'payment',
-                'title' => 'Payment received',
-                'message' => 'Invoice #1234 has been paid',
-                'read' => true,
-                'created_at' => now()->subHours(4)->format('Y-m-d H:i:s'),
-            ],
-            [
-                'id' => 3,
-                'type' => 'complaint',
-                'title' => 'New complaint',
-                'message' => 'Jane Smith reported an issue with her last visit',
-                'read' => false,
-                'created_at' => now()->subHours(6)->format('Y-m-d H:i:s'),
-            ],
-        ];
+        $user = Auth::user();
+
+        $items = DB::table('notifications')
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->limit(60)
+            ->get(['id', 'type', 'title', 'body', 'link', 'read_at', 'created_at'])
+            ->map(fn ($n) => [
+                'id' => (int) $n->id,
+                'type' => $n->type,
+                'title' => $n->title,
+                'body' => $n->body,
+                'link' => $n->link,
+                'read_at' => $n->read_at,
+                'created_at' => $n->created_at,
+            ])
+            ->all();
+
+        $unread = DB::table('notifications')
+            ->where('user_id', $user->id)
+            ->whereNull('read_at')
+            ->count();
 
         return response()->json([
             'ok' => true,
-            'data' => [
-                'notifications' => $notifications,
-                'unread_count' => count(array_filter($notifications, fn($n) => !$n['read'])),
-            ]
+            'data' => ['items' => $items, 'unread' => $unread]
         ]);
     }
 
     public function read(Request $request)
     {
-        $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
-            'id' => 'required|integer',
-        ]);
+        $user = Auth::user();
 
-        if ($validator->fails()) {
-            return response()->json([
-                'ok' => false,
-                'error' => 'Validation failed',
-                'errors' => $validator->errors(),
-            ], 422);
+        if ($request->boolean('all')) {
+            DB::table('notifications')
+                ->where('user_id', $user->id)
+                ->whereNull('read_at')
+                ->update(['read_at' => now()]);
+        } else {
+            $id = (int) $request->input('id', 0);
+            if ($id > 0) {
+                DB::table('notifications')
+                    ->where('user_id', $user->id)
+                    ->where('id', $id)
+                    ->whereNull('read_at')
+                    ->update(['read_at' => now()]);
+            }
         }
+
+        $unread = DB::table('notifications')
+            ->where('user_id', $user->id)
+            ->whereNull('read_at')
+            ->count();
 
         return response()->json([
             'ok' => true,
-            'data' => ['message' => 'Notification marked as read']
+            'data' => ['unread' => $unread]
         ]);
     }
 
     public function count(Request $request)
     {
-        // Demonstration data - in real implementation, count unread notifications
-        $count = rand(0, 5);
+        $user = Auth::user();
+
+        $latest = DB::table('notifications')
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->first(['id', 'type', 'title', 'body', 'link', 'created_at']);
+
+        $unread = DB::table('notifications')
+            ->where('user_id', $user->id)
+            ->whereNull('read_at')
+            ->count();
 
         return response()->json([
             'ok' => true,
-            'data' => ['count' => $count]
+            'data' => [
+                'unread' => $unread,
+                'latest' => $latest ? [
+                    'id' => (int) $latest->id,
+                    'type' => $latest->type,
+                    'title' => $latest->title,
+                    'body' => $latest->body,
+                    'link' => $latest->link,
+                    'created_at' => $latest->created_at,
+                ] : null,
+                'home' => '/' . ($user->getRoleNames()->first() ?: 'admin') . '/dashboard',
+            ]
         ]);
     }
 }

@@ -62,7 +62,7 @@
 
   /** The QR code a partner keeps at the counter. Members scan it to open their pass for this partner. */
   function qrSheet(p, base, live) {
-    var url = base + 'customer.html#pass/' + p.id;
+    var url = base + 'customer/dashboard#/pass/' + p.id;
     var card = function () {
       return '<div class="qr-card"><div class="qr-card__brand"><span class="logo-mark" aria-hidden="true"></span><span class="logo-word" role="img" aria-label="HEXAGON"></span></div>' +
         '<p class="qr-card__offer">' + e(p.offer) + '</p><p class="qr-card__for">for HEXAGON members at ' + e(p.name) + '</p>' +
