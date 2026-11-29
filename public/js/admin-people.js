@@ -194,7 +194,7 @@
         if (yes) { HX.post('a.customer_unsuspend', { id: c.id }).then(function () { HX.toast('Service turned back on', { type: 'go', text: 'The customer and the team were told.' }); HX.router.render(); }); }
       });
     });
-    $view.find('[data-code]').on('click', function () { A.sendCode(c.id, c.name.split(' ')[0]); });
+    $view.find('[data-code]').on('click', function () { A.sendCode(c.user_id, c.name.split(' ')[0]); });
     $view.find('[data-inv-new]').on('click', function () { A.newInvoice(c.id); });
     $view.find('[data-car-new]').on('click', function () { carForm(null, c.id, r); });
     $view.find('[data-car-edit]').on('click', function () {

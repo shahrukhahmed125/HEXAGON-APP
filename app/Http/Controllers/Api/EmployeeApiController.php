@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Employee;
+use App\Models\Payslip;
 use App\Services\HxDemo;
+use App\Services\Payroll;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
@@ -624,55 +627,6 @@ class EmployeeApiController extends Controller
 
     /* ============================== PROFILE ============================== */
 
-    private function payBreakdown(array $emp, string $month, array $d): array
-    {
-        $hx = $this->hx();
-        $s = $d['settings'];
-        $perCar = (int) ($s['pay_per_car'] ?? 400);
-        $perReview = (int) ($s['pay_per_review'] ?? 50);
-        $complaint = (int) ($s['deduct_complaint'] ?? 300);
-        $off = (int) ($s['deduct_off'] ?? 800);
-        $late = (int) ($s['deduct_late'] ?? 200);
-
-        $washes = $emp['kind'] === 'supervisor' ? 0 : 92;
-        $reviews = $emp['rating_count'] ?? 0;
-        $complaints = $emp['id'] === 6 ? 1 : 0;
-        $offs = 0;
-        $lates = $emp['id'] === 4 ? 1 : 0;
-        $advances = $emp['id'] === 4 ? 5000 : 0;
-
-        $earnCars = $washes * $perCar;
-        $earnReviews = $reviews * $perReview;
-        $dedComplaints = $complaints * $complaint;
-        $dedOffs = $offs * $off;
-        $dedLates = $lates * $late;
-        $deductions = $dedComplaints + $dedOffs + $dedLates;
-        $earn = $earnCars + $earnReviews;
-        $computed = max(0, $earn - $deductions - $advances);
-
-        $lines = [];
-        if ($earnCars > 0) {
-            $lines[] = ['label' => $washes . ' cars on the team list', 'amount' => $earnCars, 'type' => 'earn', 'key' => 'cars', 'items' => ['BRT-482', 'LEA-219', 'ISB-771']];
-        }
-        if ($earnReviews > 0) {
-            $lines[] = ['label' => $reviews . ' positive reviews', 'amount' => $earnReviews, 'type' => 'earn', 'key' => 'reviews', 'items' => ['5 stars, BRT-482', '5 stars, LEA-219']];
-        }
-        if ($dedComplaints > 0) {
-            $lines[] = ['label' => $complaints . ' complaint' . ($complaints > 1 ? 's' : ''), 'amount' => -$dedComplaints, 'type' => 'deduct', 'key' => 'complaint', 'detail' => 'Customer feedback about the clean.'];
-        }
-        if ($dedLates > 0) {
-            $lines[] = ['label' => $lates . ' late clock-in' . ($lates > 1 ? 's' : ''), 'amount' => -$dedLates, 'type' => 'deduct', 'key' => 'late', 'detail' => 'Clocked in after the first slot plus grace.'];
-        }
-        if ($advances > 0) {
-            $lines[] = ['label' => 'Salary advance', 'amount' => -$advances, 'type' => 'advance', 'key' => 'advance', 'detail' => 'Family emergency'];
-        }
-
-        return [
-            'lines' => $lines, 'earn' => $earn, 'deductions' => $deductions,
-            'advances' => $advances, 'computed' => $computed, 'override' => null,
-            'counts' => ['complaints' => $complaints, 'offs' => $offs, 'lates' => $lates, 'cars' => $washes, 'reviews' => $reviews],
-        ];
-    }
 
     public function profile(Request $request)
     {
@@ -682,20 +636,26 @@ class EmployeeApiController extends Controller
         $team = $this->teamOf($d, $emp['team_id']);
         $site = $this->siteOf($d, $emp['site_id']);
         $month = substr($d['today'], 0, 7);
-        $breakdown = $this->payBreakdown($emp, $month, $d);
-        $net = $breakdown['computed'];
+        $payroll = app(Payroll::class);
+        $empModel = Employee::where('user_id', $user->id)->first();
+        $line = $empModel ? $payroll->line($empModel, $month) : null;
+        $breakdown = $line ? $line['breakdown'] : ['lines' => [], 'earn' => 0, 'deductions' => 0, 'advances' => 0, 'computed' => 0, 'override' => null];
+        $net = $line ? $line['net'] : 0;
 
-        $payslips = [];
-        for ($i = 1; $i <= 3; $i++) {
-            $m = date('Y-m', strtotime('first day of this month -' . $i . ' month'));
-            $payslips[] = [
-                'month' => $m,
-                'salary' => $breakdown['earn'],
-                'bonus' => 0,
-                'advances' => $breakdown['advances'],
-                'net' => max(0, $breakdown['earn'] - $breakdown['advances']),
-            ];
-        }
+        $monthAdvances = $empModel ? $payroll->advancesForMonth($empModel->id, $month) : collect();
+        $advancesTotal = (float) $monthAdvances->sum('amount');
+
+        $payslips = $empModel ? Payslip::where('employee_id', $empModel->id)->orderByDesc('month')->limit(6)->get()
+            ->map(function ($ps) use ($payroll, $empModel) {
+                $l = $payroll->line($empModel, $ps->month);
+                return [
+                    'month' => $ps->month,
+                    'salary' => $l['breakdown']['earn'],
+                    'bonus' => 0,
+                    'advances' => $l['breakdown']['advances'],
+                    'net' => $l['net'],
+                ];
+            })->values() : collect();
 
         $supervised = [];
         if ($emp['kind'] === 'supervisor') {
@@ -728,11 +688,11 @@ class EmployeeApiController extends Controller
                 'ref' => $emp['police_ref'],
                 'doc' => $emp['police_doc_url'],
             ],
-            'advances_total' => $breakdown['advances'],
-            'advances' => $breakdown['advances'] ? [['amount' => $breakdown['advances'], 'date' => date('Y-m-12', strtotime($month . '-01')), 'note' => 'Family emergency']] : [],
+            'advances_total' => $advancesTotal,
+            'advances' => $monthAdvances->map(fn ($a) => ['amount' => (float) $a->amount, 'date' => $a->paid_on->toDateString(), 'note' => $a->note])->values(),
             'pay' => [
                 'month' => $month,
-                'status' => 'open',
+                'status' => $line['status'] ?? 'open',
                 'net' => $net,
                 'breakdown' => $breakdown,
             ],

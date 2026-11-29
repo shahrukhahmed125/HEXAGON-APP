@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Advance;
 use App\Models\Car;
 use App\Models\Customer;
 use App\Models\Employee;
@@ -85,9 +86,9 @@ class AdminApiController extends Controller
         return $this->hx()->settings();
     }
 
-    private function inviteFor(string $name, string $phoneLocal): array
+    private function inviteFor(string $name, string $phoneLocal, ?string $code = null): array
     {
-        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $code = $code ?: str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
         $first = explode(' ', trim($name))[0];
         $url = rtrim(config('app.url'), '/') . '/';
         $text = "Hi {$first}, welcome to the HEXAGON app.\n\n1. Open {$url}\n2. Tap \"First time here?\"\n3. Enter your mobile number and this code: {$code}\n\nThe code works for 7 days.";
@@ -586,6 +587,7 @@ class AdminApiController extends Controller
             'email' => $request->input('email'),
             'password' => Hash::make(Str::random(48)),
             'setup_code' => Hash::make($invite['code']),
+            'setup_pin' => $invite['code'],
             'setup_expires' => now()->addDays(7),
             'status' => 'active',
         ]);
@@ -678,6 +680,7 @@ class AdminApiController extends Controller
                 'email' => $request->input('email'),
                 'password' => Hash::make(Str::random(48)),
                 'setup_code' => Hash::make($invite['code']),
+                'setup_pin' => $invite['code'],
                 'setup_expires' => now()->addDays(7),
                 'status' => 'active',
             ]);
@@ -756,6 +759,7 @@ class AdminApiController extends Controller
                 'email' => $request->input('email'),
                 'password' => Hash::make(Str::random(48)),
                 'setup_code' => Hash::make($invite['code']),
+                'setup_pin' => $invite['code'],
                 'setup_expires' => now()->addDays(7),
                 'status' => 'active',
             ]);
@@ -993,74 +997,12 @@ class AdminApiController extends Controller
         }
         $u = $emp->user;
         $month = now()->format('Y-m');
-        $s = $this->settingsData();
-
-        $monthVisits = DB::table('visits')->where('employee_id', $u->id)
-            ->where('date', 'like', $month . '%')->where('status', 'done')->get(['id', 'car_id', 'rating', 'rating_note', 'date']);
-        $washes = $emp->kind === 'supervisor' ? 0 : $monthVisits->count();
-        $daysWorked = DB::table('attendance')->where('employee_id', $u->id)
-            ->where('date', 'like', $month . '%')->whereNotNull('in_at')->distinct()->count('date');
-        $rated = $monthVisits->whereNotNull('rating');
-        $ratingCount = $rated->count();
-        $ratingAvg = $ratingCount ? round($rated->avg('rating'), 2) : null;
-
-        $offs = DB::table('leaves')->where('employee_id', $u->id)->where('status', 'approved')
-            ->where('date', 'like', $month . '%')->count();
-        $complaints = 0;
-        $lates = 0;
-        $advancesTotal = 0;
-
-        $perCar = (int) ($s['pay_per_car'] ?? 400);
-        $perReview = (int) ($s['pay_per_review'] ?? 50);
-        $complaintRate = (int) ($s['deduct_complaint'] ?? 300);
-        $offRate = (int) ($s['deduct_off'] ?? 800);
-        $lateRate = (int) ($s['deduct_late'] ?? 200);
-
-        $earnCars = $washes * $perCar;
-        $earnReviews = $ratingCount * $perReview;
-        $dedOffs = $offs * $offRate;
-        $dedComplaints = $complaints * $complaintRate;
-        $dedLates = $lates * $lateRate;
-        $deductions = $dedOffs + $dedComplaints + $dedLates;
-        $earn = $emp->kind === 'supervisor' ? (float) $emp->salary : ($earnCars + $earnReviews);
-        $computed = max(0, $earn - $deductions - $advancesTotal);
-
-        $lines = [];
-        if ($emp->kind === 'supervisor') {
-            $lines[] = ['label' => 'Monthly salary', 'amount' => $earn, 'type' => 'earn', 'key' => 'salary', 'detail' => 'Fixed monthly pay.'];
-        } else {
-            if ($earnCars > 0) {
-                $plates = DB::table('visits')->join('cars', 'cars.id', '=', 'visits.car_id')
-                    ->where('visits.employee_id', $u->id)->where('visits.date', 'like', $month . '%')->where('visits.status', 'done')
-                    ->limit(5)->pluck('cars.plate')->all();
-                $lines[] = ['label' => $washes . ' cars cleaned', 'amount' => $earnCars, 'type' => 'earn', 'key' => 'cars', 'items' => $plates];
-            }
-            if ($earnReviews > 0) {
-                $lines[] = ['label' => $ratingCount . ' positive review' . ($ratingCount > 1 ? 's' : ''), 'amount' => $earnReviews, 'type' => 'earn', 'key' => 'reviews', 'items' => []];
-            }
-        }
-        if ($dedOffs > 0) {
-            $lines[] = ['label' => $offs . ' approved day' . ($offs > 1 ? 's' : '') . ' off', 'amount' => -$dedOffs, 'type' => 'deduct', 'key' => 'off', 'detail' => 'Approved day off.'];
-        }
-        if ($dedComplaints > 0) {
-            $lines[] = ['label' => $complaints . ' complaint' . ($complaints > 1 ? 's' : ''), 'amount' => -$dedComplaints, 'type' => 'deduct', 'key' => 'complaint', 'detail' => 'Customer feedback about the clean.'];
-        }
-        if ($dedLates > 0) {
-            $lines[] = ['label' => $lates . ' late clock-in' . ($lates > 1 ? 's' : ''), 'amount' => -$dedLates, 'type' => 'deduct', 'key' => 'late', 'detail' => 'Clocked in after the first slot plus grace.'];
-        }
-
-        $monthLine = [
-            'employee_id' => $emp->id, 'name' => $u->name, 'code' => $emp->code,
-            'month' => $month, 'status' => 'open', 'paid_at' => null, 'method' => null,
-            'net' => $computed, 'days_worked' => $daysWorked, 'washes' => $washes,
-            'rating_avg' => $ratingAvg, 'rating_count' => $ratingCount,
-            'deductions' => $deductions, 'advances' => $advancesTotal,
-            'counts' => ['complaints' => $complaints, 'offs' => $offs, 'lates' => $lates, 'cars' => $washes, 'reviews' => $ratingCount],
-            'breakdown' => [
-                'lines' => $lines, 'earn' => $earn, 'deductions' => $deductions,
-                'advances' => $advancesTotal, 'computed' => $computed, 'override' => null,
-            ],
-        ];
+        $payroll = app(\App\Services\Payroll::class);
+        $monthLine = $payroll->line($emp, $month);
+        $advancesList = $payroll->advancesFor($emp->id)->map(fn ($a) => [
+            'id' => $a->id, 'date' => $a->paid_on->toDateString(), 'amount' => (float) $a->amount,
+            'note' => $a->note, 'month' => $a->deduct_month,
+        ])->values();
 
         $recent = Visit::with('car:id,plate')->where('employee_id', $u->id)
             ->orderByDesc('date')->orderByDesc('id')->limit(6)->get()
@@ -1101,7 +1043,7 @@ class AdminApiController extends Controller
             'employee' => $item,
             'month' => $monthLine,
             'recent' => $recent,
-            'advances' => [],
+            'advances' => $advancesList,
             'leaves' => $leaves,
             'supervises' => $supervises,
         ]);
@@ -1230,6 +1172,7 @@ class AdminApiController extends Controller
                 'email' => $email,
                 'password' => Hash::make(Str::random(48)),
                 'setup_code' => Hash::make($invite['code']),
+                'setup_pin' => $invite['code'],
                 'setup_expires' => now()->addDays(7),
                 'status' => 'active',
             ]);
@@ -1751,81 +1694,39 @@ class AdminApiController extends Controller
 
     /* ============================== PAYROLL ============================== */
 
-    private function payLine(array $emp, string $month): array
+    private function payroll(): \App\Services\Payroll
     {
-        $s = $this->settingsData();
-        $perCar = (int) ($s['pay_per_car'] ?? 400);
-        $perReview = (int) ($s['pay_per_review'] ?? 50);
-        $complaint = (int) ($s['deduct_complaint'] ?? 300);
-        $off = (int) ($s['deduct_off'] ?? 800);
-        $late = (int) ($s['deduct_late'] ?? 200);
-
-        $washes = $emp['kind'] === 'supervisor' ? 0 : 92;
-        $reviews = $emp['rating_count'] ?? 0;
-        $complaints = $emp['id'] === 6 ? 1 : 0;
-        $offs = 0;
-        $lates = $emp['id'] === 4 ? 1 : 0;
-        $advances = $emp['id'] === 4 ? 5000 : 0;
-
-        $earnCars = $washes * $perCar;
-        $earnReviews = $reviews * $perReview;
-        $dedComplaints = $complaints * $complaint;
-        $dedOffs = $offs * $off;
-        $dedLates = $lates * $late;
-        $deductions = $dedComplaints + $dedOffs + $dedLates;
-        $earn = $earnCars + $earnReviews;
-        $computed = max(0, $earn - $deductions - $advances);
-
-        $lines = [];
-        if ($earnCars > 0) {
-            $lines[] = ['label' => $washes . ' cars on the team list', 'amount' => $earnCars, 'type' => 'earn', 'key' => 'cars', 'items' => ['BRT-482', 'LEA-219', 'ISB-771', 'KHI-305', 'LHE-884']];
-        }
-        if ($earnReviews > 0) {
-            $lines[] = ['label' => $reviews . ' positive reviews', 'amount' => $earnReviews, 'type' => 'earn', 'key' => 'reviews', 'items' => ['5 stars, BRT-482', '5 stars, LEA-219', '4 stars, KHI-305']];
-        }
-        if ($dedComplaints > 0) {
-            $lines[] = ['label' => $complaints . ' complaint' . ($complaints > 1 ? 's' : ''), 'amount' => -$dedComplaints, 'type' => 'deduct', 'key' => 'complaint', 'detail' => 'Customer feedback about the clean.'];
-        }
-        if ($dedOffs > 0) {
-            $lines[] = ['label' => $offs . ' day' . ($offs > 1 ? 's' : '') . ' off', 'amount' => -$dedOffs, 'type' => 'deduct', 'key' => 'off', 'detail' => 'Approved day off.'];
-        }
-        if ($dedLates > 0) {
-            $lines[] = ['label' => $lates . ' late clock-in' . ($lates > 1 ? 's' : ''), 'amount' => -$dedLates, 'type' => 'deduct', 'key' => 'late', 'detail' => 'Clocked in after the first slot plus grace.'];
-        }
-        if ($advances > 0) {
-            $lines[] = ['label' => 'Salary advance', 'amount' => -$advances, 'type' => 'advance', 'key' => 'advance', 'detail' => 'Family emergency, 12 ' . date('M', strtotime($month . '-01'))];
-        }
-
-        return [
-            'employee_id' => $emp['id'], 'name' => $emp['name'], 'code' => $emp['code'],
-            'month' => $month, 'status' => 'open', 'paid_at' => null, 'method' => null,
-            'net' => $computed, 'days_worked' => 18, 'washes' => $washes,
-            'rating_avg' => $emp['rating_avg'], 'rating_count' => $reviews,
-            'deductions' => $deductions, 'advances' => $advances,
-            'counts' => ['complaints' => $complaints, 'offs' => $offs, 'lates' => $lates, 'cars' => $washes, 'reviews' => $reviews],
-            'breakdown' => [
-                'lines' => $lines, 'earn' => $earn, 'deductions' => $deductions,
-                'advances' => $advances, 'computed' => $computed, 'override' => null,
-            ],
-        ];
+        return app(\App\Services\Payroll::class);
     }
 
-    public function payroll(Request $request)
+    private function empByIdOrUserId(int $id): ?Employee
     {
-        $d = $this->d();
-        $month = $request->query('month', $d['month']);
-        $workers = array_values(array_filter($d['employees'], fn ($x) => $x['kind'] === 'worker'));
-        $lines = array_map(fn ($x) => $this->payLine($x, $month), $workers);
-        $s = $d['settings'];
+        return Employee::where('id', $id)->orWhere('user_id', $id)->first();
+    }
+
+    public function payrollIndex(Request $request)
+    {
+        $month = preg_match('/^\d{4}-\d{2}$/', (string) $request->query('month', ''))
+            ? $request->query('month') : now()->format('Y-m');
+        $svc = $this->payroll();
+        $emps = Employee::with('user')->whereHas('user', fn ($q) => $q->where('status', '!=', 'disabled'))->orderBy('kind')->orderBy('id')->get();
+        $lines = $emps->map(fn ($e) => $svc->line($e, $month))->values();
+        $s = $this->settingsData();
+
+        $advances = Advance::with('employee.user')->where('deduct_month', $month)->orderByDesc('paid_on')->get()
+            ->map(fn ($a) => [
+                'id' => $a->id, 'name' => $a->employee->user->name ?? '', 'date' => $a->paid_on->toDateString(),
+                'amount' => (float) $a->amount, 'note' => $a->note,
+            ])->values();
 
         return $this->ok([
             'month' => $month,
             'totals' => [
-                'net' => array_sum(array_column($lines, 'net')),
-                'paid' => 0,
-                'earn' => array_sum(array_map(fn ($l) => $l['breakdown']['earn'], $lines)),
-                'deductions' => array_sum(array_column($lines, 'deductions')),
-                'advances' => array_sum(array_column($lines, 'advances')),
+                'net' => array_sum(array_map('floatval', array_column($lines->all(), 'net'))),
+                'paid' => $lines->where('status', 'paid')->sum('net'),
+                'earn' => array_sum(array_map(fn ($l) => $l['breakdown']['earn'], $lines->all())),
+                'deductions' => array_sum(array_map('floatval', array_column($lines->all(), 'deductions'))),
+                'advances' => array_sum(array_map('floatval', array_column($lines->all(), 'advances'))),
             ],
             'rules' => [
                 'per_car' => (int) ($s['pay_per_car'] ?? 400),
@@ -1836,59 +1737,83 @@ class AdminApiController extends Controller
                 'late' => (int) ($s['deduct_late'] ?? 200),
             ],
             'lines' => $lines,
-            'advances' => [
-                ['id' => 1, 'name' => 'Usman Ali', 'date' => now()->subDays(9)->toDateString(), 'amount' => 5000, 'note' => 'Family emergency'],
-            ],
+            'advances' => $advances,
             'methods' => $this->methods(),
         ]);
     }
 
     public function payrollPay(Request $request)
     {
-        return $this->ok(['paid' => true]);
+        $month = (string) $request->input('month', now()->format('Y-m'));
+        $emp = $this->empByIdOrUserId((int) $request->input('employee_id', 0));
+        if (!$emp) {
+            return $this->fail('Employee not found.', 404);
+        }
+        $res = $this->payroll()->markPaid($emp, $month, (string) $request->input('method', 'cash'));
+        return $this->ok(['paid' => true, 'line' => $res['line']]);
     }
 
     public function payrollAdjust(Request $request)
     {
-        $d = $this->d();
-        $month = $request->input('month', $d['month']);
-        $empId = (int) $request->input('employee_id', 0);
-        $emp = collect($d['employees'])->firstWhere('id', $empId) ?: $d['employees'][0];
-        $line = $this->payLine($emp, $month);
-
-        $kind = $request->input('kind');
-        $b = $line['breakdown'];
-        if ($kind === 'deduct' || $kind === 'add') {
-            $amount = (float) $request->input('amount', 0);
-            $signed = $kind === 'deduct' ? -abs($amount) : abs($amount);
-            $b['lines'][] = ['label' => $request->input('reason', $kind === 'deduct' ? 'Deduction' : 'Extra pay'), 'amount' => $signed, 'type' => 'deduct', 'adjustment' => 1, 'detail' => $request->input('reason')];
-            $b['computed'] = max(0, $b['computed'] + $signed);
-            $b['deductions'] = max(0, $b['deductions'] + ($kind === 'deduct' ? abs($amount) : -abs($amount)));
-        } elseif ($kind === 'override') {
-            $b['override'] = ['by' => Auth::user()->name ?? 'Admin', 'at' => now()->toDateString(), 'reason' => $request->input('reason', 'Final salary'), 'amount' => (float) $request->input('amount', 0)];
-            $b['computed'] = $b['override']['amount'];
-        } elseif ($kind === 'clear_override') {
-            $b['override'] = null;
+        $month = (string) $request->input('month', now()->format('Y-m'));
+        $emp = $this->empByIdOrUserId((int) $request->input('employee_id', 0));
+        if (!$emp) {
+            return $this->fail('Employee not found.', 404);
         }
-        $line['net'] = $b['override'] ? $b['override']['amount'] : max(0, $b['computed']);
-        $line['breakdown'] = $b;
-        $line['deductions'] = $b['deductions'];
-
-        return $this->ok(['line' => $line]);
+        $res = $this->payroll()->adjust($emp, $month, (string) $request->input('kind'), $request->all(), Auth::user()->name ?? 'Admin');
+        if (isset($res['error'])) {
+            return $this->fail($res['error'], 422);
+        }
+        return $this->ok(['line' => $res['line']]);
     }
 
     public function payrollReopen(Request $request)
     {
-        return $this->ok(['reopened' => true]);
+        $month = (string) $request->input('month', now()->format('Y-m'));
+        $emp = $this->empByIdOrUserId((int) $request->input('employee_id', 0));
+        if (!$emp) {
+            return $this->fail('Employee not found.', 404);
+        }
+        $res = $this->payroll()->reopen($emp, $month);
+        return $this->ok(['reopened' => true, 'line' => $res['line']]);
     }
 
     public function advancesStore(Request $request)
     {
-        return $this->ok(['added' => true]);
+        $v = Validator::make($request->all(), [
+            'employee_id' => 'required|integer',
+            'amount' => 'required|numeric|min:1',
+            'date' => 'required|date',
+            'month' => 'required|string|size:7',
+            'note' => 'nullable|string|max:200',
+        ]);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        $emp = $this->empByIdOrUserId((int) $request->input('employee_id'));
+        if (!$emp) {
+            return $this->fail('Employee not found.', 422, 'employee_id');
+        }
+        $adv = $this->payroll()->addAdvance(
+            $emp,
+            (float) $request->input('amount'),
+            $request->input('date'),
+            $request->input('month'),
+            $request->input('note')
+        );
+        return $this->ok(['added' => true, 'advance' => [
+            'id' => $adv->id, 'name' => $emp->user->name ?? '', 'date' => $adv->paid_on->toDateString(),
+            'amount' => (float) $adv->amount, 'note' => $adv->note,
+        ]]);
     }
 
     public function advancesDelete(Request $request, $id)
     {
+        $adv = Advance::find((int) $id);
+        if (!$adv) {
+            return $this->fail('Advance not found.', 404);
+        }
+        $adv->delete();
         return $this->ok(['deleted' => true]);
     }
 
@@ -2081,7 +2006,10 @@ class AdminApiController extends Controller
 
     private function payrollLines(array $d): array
     {
-        return array_map(fn ($x) => $this->payLine($x, $d['month']), array_values(array_filter($d['employees'], fn ($x) => $x['kind'] === 'worker')));
+        $svc = $this->payroll();
+        return Employee::with('user')->get()
+            ->map(fn ($e) => [$e->user->name ?? '', $d['month'], $svc->line($e, $d['month'])['net'], 'open'])
+            ->all();
     }
 
     public function testEmail(Request $request)
@@ -2127,14 +2055,21 @@ class AdminApiController extends Controller
         if (($user->status ?? 'active') === 'disabled') {
             return $this->fail('Turn this account on before sending a new code.', 422, 'id');
         }
-        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $user->forceFill([
-            'setup_code' => Hash::make($code),
-            'setup_expires' => now()->addDays(7),
-        ])->save();
+        // Reuse the same code while it is still valid so repeat taps don't
+        // confuse the customer; only a used or expired code gets replaced.
+        $reusable = $user->setup_code && $user->setup_pin
+            && $user->setup_expires && $user->setup_expires->isFuture();
+        if ($reusable) {
+            $code = $user->setup_pin;
+        } else {
+            $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+            $user->forceFill([
+                'setup_code' => Hash::make($code),
+                'setup_pin' => $code,
+                'setup_expires' => now()->addDays(7),
+            ])->save();
+        }
         $phoneLocal = $user->phone ?: '0300-0000000';
-        $invite = $this->inviteFor($user->name, $phoneLocal);
-        $invite['code'] = $code;
-        return $this->ok($invite);
+        return $this->ok($this->inviteFor($user->name, $phoneLocal, $code));
     }
 }

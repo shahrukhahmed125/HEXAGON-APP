@@ -125,7 +125,7 @@ Route::prefix('admin/data')->name('admin.data.')->middleware(['auth', 'role:admi
     Route::post('/invoices/{id}/wa-sent', [AdminApiController::class, 'invoicesWaSent'])->name('invoices.wa_sent');
     Route::post('/invoices/{id}/waive-fees', [AdminApiController::class, 'invoicesWaiveFees'])->name('invoices.waive_fees');
     Route::post('/invoices/{id}/void', [AdminApiController::class, 'invoicesVoid'])->name('invoices.void');
-    Route::get('/payroll', [AdminApiController::class, 'payroll'])->name('payroll');
+    Route::get('/payroll', [AdminApiController::class, 'payrollIndex'])->name('payroll');
     Route::post('/payroll/adjust', [AdminApiController::class, 'payrollAdjust'])->name('payroll.adjust');
     Route::post('/payroll/reopen', [AdminApiController::class, 'payrollReopen'])->name('payroll.reopen');
     Route::post('/advances/{id}/delete', [AdminApiController::class, 'advancesDelete'])->name('advances.delete');

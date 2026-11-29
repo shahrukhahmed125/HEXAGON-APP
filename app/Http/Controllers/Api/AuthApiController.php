@@ -148,6 +148,7 @@ class AuthApiController extends Controller
         $user->forceFill([
             'password' => Hash::make($password),
             'setup_code' => null,
+            'setup_pin' => null,
             'setup_expires' => null,
         ])->save();
 

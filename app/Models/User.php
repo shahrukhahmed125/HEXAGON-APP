@@ -36,6 +36,9 @@ class User extends Authenticatable
         'email',
         'password',
         'status',
+        'setup_code',
+        'setup_pin',
+        'setup_expires',
     ];
 
     /**
