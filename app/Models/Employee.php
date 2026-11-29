@@ -5,9 +5,12 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Employee extends Model
 {
+    use SoftDeletes;
+
     protected $fillable = [
         'user_id',
         'code',
@@ -25,6 +28,8 @@ class Employee extends Model
         'police_status',
         'police_ref',
         'police_date',
+        'police_doc',
+        'notes',
         'photo',
     ];
 

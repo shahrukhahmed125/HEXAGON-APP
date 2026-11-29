@@ -86,11 +86,14 @@ Route::prefix('admin/data')->name('admin.data.')->middleware(['auth', 'role:admi
     Route::get('/employees', [AdminApiController::class, 'employeesIndex'])->name('employees.index');
     Route::get('/employees/{id}', [AdminApiController::class, 'employeesShow'])->name('employees.show');
     Route::post('/employees', [AdminApiController::class, 'employeesStore'])->name('employees.store');
+    Route::post('/employees/{id}/delete', [AdminApiController::class, 'employeesDelete'])->name('employees.delete');
     Route::get('/sites', [AdminApiController::class, 'sitesIndex'])->name('sites.index');
     Route::post('/sites', [AdminApiController::class, 'sitesStore'])->name('sites.store');
     Route::post('/teams', [AdminApiController::class, 'teamsStore'])->name('teams.store');
+    Route::post('/teams/{id}/delete', [AdminApiController::class, 'teamsDelete'])->name('teams.delete');
     Route::get('/visits/{id}', [AdminApiController::class, 'visitsShow'])->name('visits.show');
     Route::post('/cars', [AdminApiController::class, 'carsStore'])->name('cars.store');
+    Route::post('/cars/{id}/delete', [AdminApiController::class, 'carsDelete'])->name('cars.delete');
     Route::post('/customers/quick', [AdminApiController::class, 'customersQuick'])->name('customers.quick');
     Route::get('/partners', [AdminApiController::class, 'partnersIndex'])->name('partners.index');
     Route::post('/partners', [AdminApiController::class, 'partnersStore'])->name('partners.store');
@@ -106,6 +109,7 @@ Route::prefix('admin/data')->name('admin.data.')->middleware(['auth', 'role:admi
     Route::post('/customers', [AdminApiController::class, 'customersStore'])->name('customers.store');
     Route::post('/customers/{id}/renew', [AdminApiController::class, 'customersRenew'])->name('customers.renew');
     Route::post('/customers/{id}/unsuspend', [AdminApiController::class, 'customersUnsuspend'])->name('customers.unsuspend');
+    Route::post('/customers/{id}/delete', [AdminApiController::class, 'customersDelete'])->name('customers.delete');
     Route::post('/users/{id}/status', [AdminApiController::class, 'usersStatus'])->name('users.status');
     Route::post('/users/{id}/invite', [AdminApiController::class, 'usersInvite'])->name('users.invite');
     Route::post('/visits/{id}/status', [AdminApiController::class, 'visitsStatus'])->name('visits.status');

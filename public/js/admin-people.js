@@ -26,12 +26,13 @@
       if (!r.items.length) {
         html += HX.empty({ icon: 'users-three', title: S.cQuery || S.cFilter !== 'all' ? 'No customers match' : 'No customers yet', text: S.cQuery || S.cFilter !== 'all' ? 'Try another search or filter.' : 'Add your first customer and their car. They get a setup code on WhatsApp.', action: '<button type="button" class="btn" data-new-customer>Add customer</button>' });
       } else {
-        html += '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr><th>Customer</th><th>Cars</th><th class="r hide-sm">Monthly</th><th>Plan</th><th class="hide-sm">App</th></tr></thead><tbody>' + r.items.map(function (c) {
+        html += '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr><th>Customer</th><th>Cars</th><th class="r hide-sm">Monthly</th><th>Plan</th><th class="hide-sm">App</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>' + r.items.map(function (c) {
           return '<tr data-href="customer/' + c.id + '"><td><div class="cell-person">' + HX.avatar(c.name, null, 'avatar--sm') + '<div><a class="table__name" href="#customer/' + c.id + '">' + e(c.name) + '</a><div class="table__sub">' + e(c.phone_local) + (c.area ? ', ' + e(c.area) : '') + '</div></div></div></td>' +
             '<td>' + (c.plates ? c.plates.split(', ').map(function (p) { return HX.plate(p); }).join(' ') : '<span class="t-muted">No car</span>') + '</td>' +
             '<td class="r hide-sm">' + e(f.money(c.price)) + (c.monthly_fee ? '<div class="table__sub">custom</div>' : '') + '</td>' +
             '<td>' + A.subPill(c.sub) + (+c.unpaid ? ' <span class="pill pill--stop">' + c.unpaid + ' unpaid</span>' : '') + '</td>' +
-            '<td class="hide-sm">' + (c.status === 'disabled' ? '<span class="pill">Off</span>' : c.status === 'invited' ? '<span class="pill pill--amber">Invited</span>' : '<span class="t-sm t-muted">' + (c.last_login ? 'Seen ' + e(f.ago(c.last_login)) : 'Active') + '</span>') + '</td></tr>';
+            '<td class="hide-sm">' + (c.status === 'disabled' ? '<span class="pill">Off</span>' : c.status === 'invited' ? '<span class="pill pill--amber">Invited</span>' : '<span class="t-sm t-muted">' + (c.last_login ? 'Seen ' + e(f.ago(c.last_login)) : 'Active') + '</span>') + '</td>' +
+            '<td class="r">' + custMenu(c) + '</td></tr>';
         }).join('') + '</tbody></table></div></section>';
       }
       $view.html(html);
@@ -44,6 +45,53 @@
       $view.find('[data-cfilter]').on('click', function () { S.cFilter = $(this).data('cfilter'); loadCustomers($view); });
     }, A.fail($view, function () { loadCustomers($view); }));
   }
+
+  /** The three-dot menu on a customer row: edit (loads the full profile first) and delete. */
+  function custMenu(c) {
+    return '<span class="rowmenu"><button type="button" class="icon-btn icon-btn--bare" data-cust-menu aria-label="More for ' + e(c.name) + '" aria-haspopup="menu" aria-expanded="false">' + ic('dots-three', 'ic--s') + '</button>' +
+      '<span class="rowmenu__list" role="menu" hidden>' +
+      '<button type="button" role="menuitem" data-cust-edit="' + c.id + '">' + ic('pencil', 'ic--s') + 'Edit</button>' +
+      '<button type="button" role="menuitem" class="is-danger" data-cust-del="' + c.id + '" data-cust-name="' + e(c.name) + '">' + ic('trash', 'ic--s') + 'Delete</button>' +
+      '</span></span>';
+  }
+
+  function deleteCustomer(id, name, done) {
+    HX.confirm({
+      title: 'Delete ' + name + '?',
+      text: 'This removes them from the customer list and switches off their sign-in. Their cars, visits and invoices are kept, and the profile can be restored.',
+      ok: 'Delete customer',
+      danger: true
+    }).then(function (yes) {
+      if (yes) {
+        HX.post('a.customer_delete', { id: id }).then(function () {
+          HX.toast(name + ' deleted', { type: 'go' });
+          done();
+        });
+      }
+    });
+  }
+
+  $(d).on('click', '[data-cust-menu]', function (ev) {
+    ev.stopPropagation();
+    var $m = $(this).closest('.rowmenu');
+    var wasOpen = !$m.find('.rowmenu__list').prop('hidden');
+    closeEmpMenus();
+    if (!wasOpen) {
+      $m.find('.rowmenu__list').prop('hidden', false);
+      $(this).attr('aria-expanded', 'true');
+    }
+  });
+
+  $(d).on('click', '[data-cust-edit]', function () {
+    var id = +$(this).data('cust-edit');
+    A.get('a.customer', { id: id }).then(function (r) { customerForm(r.customer); });
+  });
+
+  $(d).on('click', '[data-cust-del]', function () {
+    var id = +$(this).data('cust-del');
+    var name = $(this).data('cust-name') || 'this customer';
+    deleteCustomer(id, name, function () { HX.router.render(); });
+  });
 
   $(d).on('click', '[data-new-customer]', function () { customerForm(null); });
 
@@ -91,7 +139,8 @@
     var actions = '<a class="btn btn--sm btn--wa" href="' + HX.wa('Hi ' + c.name.split(' ')[0] + ', this is HEXAGON.', c.phone) + '" target="_blank" rel="noopener">' + ic('whatsapp-logo', 'ic--s') + 'WhatsApp</a>' +
       '<button type="button" class="btn btn--sm btn--soft" data-edit-c>' + ic('pencil', 'ic--s') + 'Edit</button>' +
       '<button type="button" class="btn btn--sm btn--soft" data-code>' + ic('key', 'ic--s') + (c.has_password ? 'Reset password' : 'Send setup code') + '</button>' +
-      '<button type="button" class="btn btn--sm" data-inv-new>' + ic('receipt', 'ic--s') + 'New invoice</button>';
+      '<button type="button" class="btn btn--sm" data-inv-new>' + ic('receipt', 'ic--s') + 'New invoice</button>' +
+      '<button type="button" class="btn btn--sm btn--soft" data-cust-del-page="' + c.id + '">' + ic('trash', 'ic--s') + 'Delete</button>';
     var html = '<p style="margin:4px 0 0"><a class="t-sm t-strong" href="#customers">' + ic('arrow-left', 'ic--s') + ' Customers</a></p>';
     html += A.head(c.name, e(c.phone_local) + (c.email ? ' &middot; ' + e(c.email) : '') + (c.area ? ' &middot; ' + e(c.area) : ''), actions);
     var o = c.overdue;
@@ -136,6 +185,9 @@
       });
     });
     $view.find('[data-edit-c]').on('click', function () { customerForm(c); });
+    $view.find('[data-cust-del-page]').on('click', function () {
+      deleteCustomer(+$(this).data('cust-del-page'), c.name, function () { HX.router.go('customers'); });
+    });
     $view.find('[data-invoice-open]').on('click', function () { A.openInvoice(+$(this).data('invoice-open')); });
     $view.find('[data-unsuspend]').on('click', function () {
       HX.confirm({ title: 'Turn ' + c.name.split(' ')[0] + '’s service back on?', text: 'Their cars go back on the schedule now, before the overdue invoice is paid. Fines on the invoice stay unless you waive them.', ok: 'Turn it back on' }).then(function (yes) {
@@ -195,7 +247,26 @@
         '</div></div>' + (isNew ? '' : '<div class="form-section"><div class="list-row" style="padding:0"><span class="list-row__body"><span class="list-row__title" style="display:block">Active</span><span class="list-row__meta">Inactive cars leave the schedule and the plan price.</span></span><button type="button" class="switch" role="switch" aria-label="Car is active" aria-checked="' + (car.active ? 'true' : 'false') + '" data-name="active"></button></div></div>'),
       save: isNew ? 'Add car' : 'Save car',
       action: 'a.car_save',
-      ready: function ($form) {
+      extraFoot: isNew ? '' : '<button type="button" class="btn btn--danger" data-car-del>' + ic('trash', 'ic--s') + 'Delete car</button>',
+      ready: function ($form, sh) {
+        if (!isNew) {
+          sh.$el.on('click', '[data-car-del]', function () {
+            HX.confirm({
+              title: 'Delete ' + car.plate + '?',
+              text: 'The car leaves the schedule and the plan price. Its visit history is kept, and the plate can be registered again.',
+              ok: 'Delete car',
+              danger: true
+            }).then(function (yes) {
+              if (yes) {
+                HX.post('a.car_delete', { id: car.id }).then(function () {
+                  sh.close();
+                  HX.toast(car.plate + ' deleted', { type: 'go' });
+                  HX.router.render();
+                });
+              }
+            });
+          });
+        }
         $form.on('change', '[name="site_id"], [name="team_id"]', function () {
           var tm = teamFor($form.find('[name="site_id"]').val(), $form.find('[name="team_id"]').val());
           var $slot = $form.find('[name="slot"]');
@@ -227,16 +298,78 @@
       if (!r.items.length) {
         html += HX.empty({ icon: 'identification-badge', title: 'No employees yet', text: 'Add your cleaners with their details and police verification, then put them in a team.', action: '<button type="button" class="btn" data-new-emp>Add employee</button>' });
       } else {
-        html += '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr><th>Employee</th><th>Team</th><th>Police</th><th>Today</th><th class="r hide-sm">Rating</th><th class="r hide-sm">Pay</th></tr></thead><tbody>' + r.items.map(function (x) {
+        html += '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr><th>Employee</th><th>Team</th><th>Police</th><th>Today</th><th class="r hide-sm">Rating</th><th class="r hide-sm">Pay</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>' + r.items.map(function (x) {
           var today = x.in_at ? (x.out_at ? '<span class="pill">Out ' + e(f.time(x.out_at)) + '</span>' : '<span class="pill pill--go"><span class="led led--live"></span>In ' + e(f.time(x.in_at)) + '</span>') : '<span class="t-sm t-muted">Not in</span>';
           return '<tr data-href="employee/' + x.id + '"' + (x.status === 'disabled' ? ' style="opacity:.5"' : '') + '><td><div class="cell-person">' + HX.avatar(x.name, x.photo, 'avatar--sm', x.police_status === 'verified') + '<div><a class="table__name" href="#employee/' + x.id + '">' + e(x.name) + '</a><div class="table__sub">' + e(x.code || '') + ', ' + e(x.phone_local) + (x.status === 'invited' ? ' <span class="pill pill--amber">Invited</span>' : '') + (x.status === 'disabled' ? ' <span class="pill">Off</span>' : '') + '</div></div></div></td>' +
             '<td>' + (x.kind === 'supervisor' ? '<span class="pill">Supervisor</span><div class="table__sub">' + (x.supervises ? HX.plural(x.supervises, 'team') + ' under them' : 'No teams yet') + '</div>' : e(x.team || 'No team') + '<div class="table__sub">' + e(x.site || '') + '</div>') + '</td><td>' + A.policePill(x.police_status) + '</td><td>' + today + '</td>' +
-            '<td class="r hide-sm">' + (x.rating_avg ? x.rating_avg.toFixed(2) + '<div class="table__sub">' + x.rating_count + ' ratings</div>' : '<span class="t-muted">–</span>') + '</td><td class="r hide-sm">' + (x.kind === 'supervisor' ? e(f.money(x.salary)) + '<div class="table__sub">a month</div>' : '<span class="t-sm">Per car</span><div class="table__sub">and review</div>') + '</td></tr>';
+            '<td class="r hide-sm">' + (x.rating_avg ? x.rating_avg.toFixed(2) + '<div class="table__sub">' + x.rating_count + ' ratings</div>' : '<span class="t-muted">–</span>') + '</td><td class="r hide-sm">' + (x.kind === 'supervisor' ? e(f.money(x.salary)) + '<div class="table__sub">a month</div>' : '<span class="t-sm">Per car</span><div class="table__sub">and review</div>') + '</td>' +
+            '<td class="r">' + empMenu(x) + '</td></tr>';
         }).join('') + '</tbody></table></div></section>';
       }
       $view.html(html);
     }, A.fail($view, function () { A.routes.employees(arg, $view); }));
   };
+
+  /** The three-dot menu on an employee row: edit (loads the full profile first) and delete. */
+  function empMenu(x) {
+    return '<span class="rowmenu"><button type="button" class="icon-btn icon-btn--bare" data-emp-menu aria-label="More for ' + e(x.name) + '" aria-haspopup="menu" aria-expanded="false">' + ic('dots-three', 'ic--s') + '</button>' +
+      '<span class="rowmenu__list" role="menu" hidden>' +
+      '<button type="button" role="menuitem" data-emp-edit="' + x.id + '">' + ic('pencil', 'ic--s') + 'Edit</button>' +
+      '<button type="button" role="menuitem" class="is-danger" data-emp-del="' + x.user_id + '" data-emp-name="' + e(x.name) + '">' + ic('trash', 'ic--s') + 'Delete</button>' +
+      '</span></span>';
+  }
+
+  function closeEmpMenus() {
+    $('.rowmenu__list').prop('hidden', true);
+    $('[data-emp-menu]').attr('aria-expanded', 'false');
+  }
+
+  function deleteEmployee(id, name, done) {
+    HX.confirm({
+      title: 'Delete ' + name + '?',
+      text: 'This removes them from the team list and switches off their sign-in. Their visit, attendance and leave records are kept, and the profile can be restored.',
+      ok: 'Delete employee',
+      danger: true
+    }).then(function (yes) {
+      if (yes) {
+        HX.post('a.employee_delete', { id: id }).then(function () {
+          HX.toast(name + ' deleted', { type: 'go' });
+          done();
+        });
+      }
+    });
+  }
+
+  $(d).on('click', '[data-emp-menu]', function (ev) {
+    ev.stopPropagation();
+    var $m = $(this).closest('.rowmenu');
+    var wasOpen = !$m.find('.rowmenu__list').prop('hidden');
+    closeEmpMenus();
+    if (!wasOpen) {
+      $m.find('.rowmenu__list').prop('hidden', false);
+      $(this).attr('aria-expanded', 'true');
+    }
+  });
+
+  $(d).on('click', function () { closeEmpMenus(); });
+
+  $(d).on('click', '.rowmenu__list button', function (ev) { ev.stopPropagation(); closeEmpMenus(); });
+
+  $(d).on('click', '[data-emp-edit]', function () {
+    var id = +$(this).data('emp-edit');
+    A.get('a.employee', { id: id }).then(function (r) {
+      A.cache = A.cache || {};
+      A.cache.teams = r.teams;
+      A.cache.sites = r.sites;
+      employeeForm(r.employee);
+    }, A.fail($('#view'), function () {}));
+  });
+
+  $(d).on('click', '[data-emp-del]', function () {
+    var id = +$(this).data('emp-del');
+    var name = $(this).data('emp-name') || 'this employee';
+    deleteEmployee(id, name, function () { HX.router.render(); });
+  });
 
   $(d).on('click', '[data-new-emp]', function () {
     var go = function () { employeeForm(null); };
@@ -362,7 +495,8 @@
       html += A.head(x.name, e(x.code || '') + ' &middot; ' + e(x.job_title) + ' &middot; ' + e(x.phone_local),
         '<a class="btn btn--sm btn--wa" href="' + HX.wa('Hi ' + x.name.split(' ')[0] + ', HEXAGON office here.', x.phone) + '" target="_blank" rel="noopener">' + ic('whatsapp-logo', 'ic--s') + 'WhatsApp</a>' +
         '<button type="button" class="btn btn--sm btn--soft" data-edit-e>' + ic('pencil', 'ic--s') + 'Edit</button><button type="button" class="btn btn--sm btn--soft" data-code>' + ic('key', 'ic--s') + (x.has_password ? 'Reset password' : 'Send setup code') + '</button>' +
-        '<button type="button" class="btn btn--sm" data-adv>' + ic('coins', 'ic--s') + 'Record advance</button>');
+        '<button type="button" class="btn btn--sm" data-adv>' + ic('coins', 'ic--s') + 'Record advance</button>' +
+        '<button type="button" class="btn btn--sm btn--soft" data-emp-del-page="' + x.user_id + '">' + ic('trash', 'ic--s') + 'Delete</button>');
       html += '<div class="kpis">' +
         '<div class="kpi kpi--stage"><span class="kpi__label">This month</span><span class="kpi__value">' + m.washes + '<small> cleans</small></span><span class="kpi__foot">' + m.days_worked + ' days worked</span></div>' +
         '<div class="kpi"><span class="kpi__label">Rating</span><span class="kpi__value">' + (m.rating_avg ? m.rating_avg.toFixed(2) : '–') + '</span><span class="kpi__foot">' + HX.plural(m.rating_count, 'rating') + '</span></div>' +
@@ -398,6 +532,9 @@
       $view.html(html);
       $('#bar-title').text(x.name);
       $view.find('[data-edit-e]').on('click', function () { employeeForm(x); });
+      $view.find('[data-emp-del-page]').on('click', function () {
+        deleteEmployee(+$(this).data('emp-del-page'), x.name, function () { HX.router.go('employees'); });
+      });
       $view.find('[data-pay-breakdown]').on('click', function () { A.payBreakdown(m, m.month, function () { A.routes.employee(String(x.user_id), $view); }); });
       $view.find('[data-code]').on('click', function () { A.sendCode(x.user_id, x.name.split(' ')[0]); });
       $view.find('[data-adv]').on('click', function () { A.advanceForm(x.user_id, x.name); });
@@ -512,7 +649,7 @@
       ready: function ($form, sheet) {
         sheet.$foot.find('[data-site-del]').on('click', function () {
           var btn = this;
-          HX.confirm({ title: 'Delete ' + s.name + '?', text: areaImpact(s) + ' Its ' + HX.plural(+s.cars, 'car') + ' and its team lose the area, and its staff need a new clock-in area. Past visits and invoices are kept. This can’t be undone.', ok: 'Delete area', danger: true }).then(function (yes) {
+          HX.confirm({ title: 'Delete ' + s.name + '?', text: areaImpact(s) + ' Its ' + HX.plural(+s.cars, 'car') + ', teams and staff keep their links, so the area can be restored later. Past visits and invoices are kept.', ok: 'Delete area', danger: true }).then(function (yes) {
             if (!yes) { return; }
             HX.busy(btn, HX.post('a.site_delete', { id: s.id })).then(function (r) {
               sheet.close();
@@ -546,6 +683,7 @@
     var memberIds = t.members.map(function (m) { return +m.id; });
     A.formSheet({
       title: isNew ? 'Add team' : 'Edit ' + t.name,
+      extraFoot: isNew ? '' : '<button type="button" class="btn btn--danger" data-team-del style="margin-right:auto">' + ic('trash', 'ic--s') + 'Delete team</button>',
       body: '<div class="form-grid">' + A.field('name', 'Team name', { value: t.name, placeholder: 'DHA team' }) +
         A.field('site_id', 'Area', { type: 'select', value: t.site_id || '', options: [['', 'Not set']].concat(sites.map(function (s) { return [s.id, s.name]; })) }) +
         A.field('supervisor_id', 'Supervisor', { type: 'select', value: t.supervisor_id || '', options: supOptions(r.supervisors, 'Same as the area’s supervisor' + (t.area_supervisor_id && !isNew ? ' (' + ((r.supervisors || []).filter(function (x) { return +x.id === +t.area_supervisor_id; })[0] || { name: 'none' }).name + ')' : '')), span: true, hint: 'Leave it on the area’s supervisor unless this team needs a different one.' }) +
@@ -556,7 +694,23 @@
         '<div class="field"><span class="label">Active</span><button type="button" class="switch" role="switch" aria-label="Team is active" aria-checked="' + (+t.active ? 'true' : 'false') + '" data-name="active"></button></div></div>',
       save: isNew ? 'Add team' : 'Save team',
       action: 'a.team_save',
-      ready: function ($form) {
+      ready: function ($form, sheet) {
+        sheet.$foot.find('[data-team-del]').on('click', function () {
+          var btn = this;
+          HX.confirm({
+            title: 'Delete ' + t.name + '?',
+            text: 'Its ' + HX.plural(+t.cars, 'car') + ' and its workers keep their links, so the team can be restored later. The area, past visits and invoices are kept.',
+            ok: 'Delete team',
+            danger: true
+          }).then(function (yes) {
+            if (!yes) { return; }
+            HX.busy(btn, HX.post('a.team_delete', { id: t.id })).then(function () {
+              sheet.close();
+              HX.toast(t.name + ' deleted', { type: 'go' });
+              HX.router.go('locations');
+            });
+          });
+        });
         var $boxes = $form.find('[name="members[]"]');
         var sync = function () {
           var n = $boxes.filter(':checked').length;
