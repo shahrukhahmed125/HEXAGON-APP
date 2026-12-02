@@ -22,8 +22,8 @@
   <meta name="twitter:description" content="See when your car was cleaned, with before and after photos, change your time, rate each wash and pay your invoices.">
   <meta name="twitter:image" content="https://app.hexagoncarcare.pk/images/og-image.jpg">
   <link rel="icon" href="favicon.ico" sizes="32x32">
-  <link rel="icon" href="{{ asset('assets/images/favicon.svg') }}" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="{{ asset('assets/images/apple-touch-icon.png') }}">
+  <link rel="icon" href="{{ asset('images/favicon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -31,29 +31,28 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&display=swap">
-  <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}">
+  <link rel="stylesheet" href="{{ asset('css/app.css?v=1.9.0') }}">
   @verbatim
-      
-    <script type="application/ld+json">
-    {
-        "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "HEXAGON app",
-        "url": "https://app.hexagoncarcare.pk/",
-        "applicationCategory": "LifestyleApplication",
-        "operatingSystem": "Any (web app for Android, iPhone and desktop)",
-        "description": "Customer and staff app for HEXAGON, a daily car care subscription in Karachi: today’s clean with before and after photos, schedule changes, ratings, perfume choice, night service requests and invoices.",
-        "provider": {
-        "@type": "AutoWash",
-        "name": "HEXAGON",
-        "url": "https://www.hexagoncarcare.pk/",
-        "telephone": "+92-339-9111297",
-        "slogan": "Showroom shine. Six days a week.",
-        "areaServed": { "@type": "City", "name": "Karachi" }
-        },
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "PKR", "description": "Included with every HEXAGON subscription" }
-    }
-    </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "HEXAGON app",
+    "url": "https://app.hexagoncarcare.pk/",
+    "applicationCategory": "LifestyleApplication",
+    "operatingSystem": "Any (web app for Android, iPhone and desktop)",
+    "description": "Customer and staff app for HEXAGON, a daily car care subscription in Karachi: today’s clean with before and after photos, schedule changes, ratings, perfume choice, night service requests and invoices.",
+    "provider": {
+      "@type": "AutoWash",
+      "name": "HEXAGON",
+      "url": "https://www.hexagoncarcare.pk/",
+      "telephone": "+92-339-9111297",
+      "slogan": "Showroom shine. Six days a week.",
+      "areaServed": { "@type": "City", "name": "Karachi" }
+    },
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "PKR", "description": "Included with every HEXAGON subscription" }
+  }
+  </script>
   @endverbatim
 </head>
 <body>
@@ -79,8 +78,10 @@
         </div>
 
         <form id="login-form" novalidate>
+          @csrf
           <h2 class="auth__title">Welcome back</h2>
           <p class="auth__intro">Sign in with your mobile number and password.</p>
+          <div id="login-errors" class="field__error" style="margin-bottom: 16px; display: none;"></div>
           <div class="field">
             <label class="label" for="login">Mobile number or email</label>
             <input class="input" id="login" name="login" type="text" inputmode="email" autocomplete="username" spellcheck="false" placeholder="e.g. 0300-1234567" required>
@@ -118,16 +119,16 @@
         </form>
 
         <p class="auth__alt">Forgot your password or code? <a href="https://wa.me/923399111297?text=Hi%20HEXAGON!%20I%20need%20a%20new%20setup%20code%20for%20the%20app." target="_blank" rel="noopener">Message us on WhatsApp</a> for a new one.</p>
-        <p class="auth__alt t-xs" style="margin-top:28px"><a href="privacy.html">Privacy</a> &nbsp;&middot;&nbsp; <a href="terms.html">Terms</a></p>
+        <p class="auth__alt t-xs" style="margin-top:28px"><a href="/privacy.html">Privacy</a> &nbsp;&middot;&nbsp; <a href="/terms.html">Terms</a></p>
         <p class="credit">Designed &amp; Developed with <svg viewBox="0 0 256 256" aria-hidden="true" focusable="false"><path d="M178 40c-20.6 0-38.5 9.5-50 25.3C116.5 49.5 98.6 40 78 40a62 62 0 0 0-62 62c0 70 103.6 126.9 108 129.3a8 8 0 0 0 8 0C136.4 228.9 240 172 240 102a62 62 0 0 0-62-62Z"/></svg><span class="sr-only">love</span> by Fast Webs</p>
       </div>
     </main>
   </div>
 
-
+  @include('partials.routes')
   <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
-  <script src="{{ asset('assets/js/icons.js') }}"></script>
-  <script src="{{ asset('assets/js/core.js') }}"></script>
-  <script src="{{ asset('assets/js/auth.js') }}"></script>
+  <script src="{{ asset('js/icons.js?v=1.9.0') }}"></script>
+  <script src="{{ asset('js/core.js?v=1.9.0') }}"></script>
+  <script src="{{ asset('js/auth.js?v=1.9.0') }}"></script>
 </body>
 </html>
