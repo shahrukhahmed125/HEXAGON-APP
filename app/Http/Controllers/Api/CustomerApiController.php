@@ -3,9 +3,18 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Car;
+use App\Models\Complaint;
+use App\Models\Customer;
+use App\Models\Employee;
+use App\Models\Partner;
+use App\Models\PerkUse;
+use App\Models\Visit;
 use App\Services\HxDemo;
+use App\Services\Visits;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 class CustomerApiController extends Controller
@@ -41,21 +50,174 @@ class CustomerApiController extends Controller
     {
         $user = Auth::user();
         $d = $this->hx()->dataset();
+        $real = $this->realCustomer($user, $d);
+        if ($real) {
+            return ['user' => $user, 'd' => $d, 'customer' => $real];
+        }
         $customer = collect($d['customers'])->firstWhere('phone_local', $user->phone)
             ?: collect($d['customers'])->firstWhere('id', 101)
             ?: $d['customers'][0];
         return ['user' => $user, 'd' => $d, 'customer' => $customer];
     }
 
+    private function fileUrl($id): ?string
+    {
+        return $id ? route('file.show', (int) $id) : null;
+    }
+
+    private function phoneLocal(?string $phone): string
+    {
+        $digits = preg_replace('/\D/', '', (string) $phone);
+        if (str_starts_with($digits, '92')) {
+            return '0' . substr($digits, 2);
+        }
+        return (string) $phone;
+    }
+
+    private function subStatusFor(?string $start, ?string $end, string $userStatus): array
+    {
+        $today = now()->toDateString();
+        $s = ['sub_start' => $start, 'sub_end' => $end];
+        if ($userStatus === 'suspended') {
+            $s['status'] = 'suspended';
+        } elseif (!$end) {
+            $s['status'] = 'none';
+        } elseif ($end < $today) {
+            $s['status'] = 'expired';
+        } elseif (strtotime($end) - strtotime($today) <= 7 * 86400) {
+            $s['status'] = 'ending';
+        } elseif ($start && $start > $today) {
+            $s['status'] = 'upcoming';
+        } else {
+            $s['status'] = 'active';
+        }
+        return $s;
+    }
+
+    /** Real customer record shaped like a demo customer row. */
+    private function realCustomer(\App\Models\User $user, array $d): ?array
+    {
+        $c = Customer::where('user_id', $user->id)->first();
+        if (!$c) {
+            return null;
+        }
+        $carCount = Car::where('customer_id', $c->id)->where('active', true)->count();
+        $billing = app(\App\Services\Billing::class);
+        $subStart = $c->sub_start?->toDateString();
+        $subEnd = $c->sub_end?->toDateString();
+        $sub = $this->subStatusFor($subStart, $subEnd, (string) $user->status);
+        $sub['suspended_at'] = $c->suspended_at ? \Carbon\Carbon::parse($c->suspended_at)->toDateString() : null;
+        if ($c->suspended_at) {
+            $sub['status'] = 'suspended';
+        } elseif ($sub['status'] === 'expired' && $c->auto_renew) {
+            // Renewal billed but unpaid: service carries on until the grace period ends.
+            $covering = DB::table('invoices')->where('customer_id', $c->id)->where('status', 'unpaid')
+                ->whereNotNull('period_start')->where('period_start', '<=', now()->toDateString())
+                ->where('period_end', '>=', now()->toDateString())->exists();
+            if ($covering) {
+                $sub['status'] = 'overdue';
+            }
+        }
+        return [
+            'id' => $c->id,
+            'user_id' => $user->id,
+            'name' => $user->name,
+            'phone' => $user->phone,
+            'phone_local' => $this->phoneLocal($user->phone),
+            'email' => $user->email,
+            'area' => $c->area,
+            'address' => $c->address,
+            'notes' => $c->notes,
+            'status' => $user->status,
+            'has_password' => true,
+            'last_login' => $user->last_login_at?->toDateTimeString(),
+            'created_at' => $c->created_at?->toDateString(),
+            'sub_start' => $subStart,
+            'sub_end' => $subEnd,
+            'auto_renew' => (bool) $c->auto_renew,
+            'monthly_fee' => $c->monthly_fee !== null ? (float) $c->monthly_fee : null,
+            'price' => $c->monthly_fee !== null ? (float) $c->monthly_fee : (float) $billing->monthlyPrice($c->id),
+            'plan' => $billing->planName($c->id),
+            'referral_code' => $c->referral_code,
+            'referrer' => $c->referred_by,
+            'unpaid' => 0,
+            'sub' => $sub,
+            'real' => true,
+        ];
+    }
+
+    /** Real cars shaped like demo car rows (consumed by carShape/visitForDate). */
+    private function realCars(int $customerId): array
+    {
+        return Car::with(['customer.user', 'team', 'site', 'perfume'])->where('customer_id', $customerId)
+            ->where('active', true)->orderBy('id')->get()
+            ->map(fn (Car $car) => $this->realCarArray($car))->all();
+    }
+
+    private function realCarArray(Car $car): array
+    {
+        $bodies = ['hatchback' => 'Hatchback', 'sedan' => 'Sedan', 'crossover' => 'Crossover', 'suv' => 'SUV'];
+        $todayVisit = app(Visits::class)->forCarOn($car->id, now()->toDateString());
+        return [
+            'id' => $car->id,
+            'customer_id' => $car->customer_id,
+            'plate' => $car->plate,
+            'name' => trim($car->make . ' ' . $car->model),
+            'make' => $car->make,
+            'model' => $car->model,
+            'body_type' => $car->body_type,
+            'body_label' => $bodies[$car->body_type] ?? ucfirst((string) $car->body_type),
+            'color' => $car->color,
+            'year' => $car->year,
+            'active' => (bool) $car->active,
+            'team_id' => $car->team_id,
+            'team' => $car->team?->name,
+            'site' => $car->site?->name,
+            'slot' => $car->slot,
+            'slot_label' => $car->slot ? $this->hx()->slotLabel($car->slot) : null,
+            'today_slot' => $todayVisit?->slot,
+            'parking' => $car->parking,
+            'instructions' => $car->instructions,
+            'photo' => null,
+            'photo_url' => $this->fileUrl($car->photo),
+            'photo_id' => $car->photo,
+            'perfume_id' => $car->perfume_id,
+            'perfume_name' => $car->perfume?->name,
+            'perfume_hue' => $car->perfume ? (int) $car->perfume->hue : 0,
+            'last_interior' => $car->last_interior?->toDateString(),
+            'real' => true,
+            '_model' => $car,
+        ];
+    }
+
+    /** Eloquent Car behind a real car array. */
+    private function carModel(array $car): ?Car
+    {
+        return $car['_model'] ?? null;
+    }
+
     private function carsFor(array $d, int $customerId): array
     {
+        if ($this->isRealCustomerId($customerId)) {
+            return $this->realCars($customerId);
+        }
         return array_values(array_filter($d['cars'], fn ($c) => $c['customer_id'] === $customerId && $c['active']));
+    }
+
+    private function isRealCustomerId(int $customerId): bool
+    {
+        static $cache = [];
+        if (!array_key_exists($customerId, $cache)) {
+            $cache[$customerId] = Customer::whereKey($customerId)->exists();
+        }
+        return $cache[$customerId];
     }
 
     private function carById(array $d, int $customerId, $carId): ?array
     {
-        return collect($this->carsFor($d, $customerId))->firstWhere('id', (int) $carId)
-            ?: collect($this->carsFor($d, $customerId))->first();
+        $cars = $this->carsFor($d, $customerId);
+        return collect($cars)->firstWhere('id', (int) $carId)
+            ?: ($cars[0] ?? null);
     }
 
     private function serviceDay(string $date, array $d): bool
@@ -66,9 +228,47 @@ class CustomerApiController extends Controller
         return in_array($dow, $days, true) && !in_array($date, $holidays, true);
     }
 
+    /** Real interior bookkeeping for a real car (bookings live in interior_requests). */
+    private function realInteriorInfo(array $car, array $d): array
+    {
+        $model = $this->carModel($car);
+        $carId = (int) $car['id'];
+        $quota = (int) ($d['settings']['interior_quota'] ?? 4);
+        $month = now()->format('Y-m');
+        $doneThisMonth = Visit::where('car_id', $carId)->where('interior_done', true)
+            ->where('date', 'like', $month . '%')->count();
+        $requests = DB::table('interior_requests')->where('car_id', $carId)
+            ->where('date', '>=', now()->toDateString())->orderBy('date')->get();
+        $bookedThisMonth = $requests->filter(fn ($r) => str_starts_with((string) $r->date, $month))->count();
+        $used = $doneThisMonth + $bookedThisMonth;
+        $lastVisit = Visit::where('car_id', $carId)->where('interior_done', true)
+            ->whereNotNull('finished_at')->orderByDesc('date')->value('date');
+        $last = $lastVisit ? (string) $lastVisit : ($car['last_interior'] ?? null);
+        $daysSince = $last ? (int) ((strtotime(now()->toDateString()) - strtotime($last)) / 86400) : null;
+        $next = $requests->first()?->date;
+        return [
+            'quota' => $quota,
+            'used' => min($quota, $used),
+            'left' => max(0, $quota - $used),
+            'resets' => date('Y-m-d', strtotime('first day of next month')),
+            'last' => $last,
+            'days_since' => $daysSince,
+            'next' => $next ? (string) $next : null,
+            'due_today' => $requests->contains(fn ($r) => (string) $r->date === now()->toDateString()),
+            'booked' => $requests->map(fn ($r) => [
+                'date' => (string) $r->date,
+                'cancellable' => true,
+            ])->values()->all(),
+            'overdue' => $daysSince !== null && $daysSince > (int) ($d['settings']['interior_overdue_days'] ?? 10),
+        ];
+    }
+
     /** Interior bookkeeping for one car: monthly quota use, last clean and next due date. */
     private function interiorInfo(array $car, array $d, ?string $date = null): array
     {
+        if (!empty($car['real'])) {
+            return $this->realInteriorInfo($car, $d);
+        }
         $hx = $this->hx();
         $quota = (int) ($d['settings']['interior_quota'] ?? 4);
         $today = $d['today'];
@@ -153,8 +353,16 @@ class CustomerApiController extends Controller
     private function carShape(array $car, array $d, ?string $date = null): array
     {
         $hx = $this->hx();
-        $todayVisit = collect($d['visits'])->first(fn ($v) => $v['car_id'] === $car['id'] && $v['date'] === $d['today']);
-        $perfume = $car['perfume_id'] ? collect($d['perfumes'])->firstWhere('id', $car['perfume_id']) : null;
+        $todayVisit = $car['real'] ?? false
+            ? app(Visits::class)->forCarOn($car['id'], $d['today'])
+            : collect($d['visits'])->first(fn ($v) => $v['car_id'] === $car['id'] && $v['date'] === $d['today']);
+        $perfume = null;
+        if (!empty($car['real'])) {
+            $perfume = !empty($car['perfume_id']) ? ['id' => $car['perfume_id'], 'name' => $car['perfume_name'], 'hue' => $car['perfume_hue']] : null;
+        } else {
+            $perfume = $car['perfume_id'] ? collect($d['perfumes'])->firstWhere('id', $car['perfume_id']) : null;
+        }
+        $todaySlot = $todayVisit instanceof Visit ? $todayVisit->slot : ($todayVisit['slot'] ?? null);
         return [
             'id' => $car['id'],
             'customer_id' => $car['customer_id'],
@@ -172,7 +380,7 @@ class CustomerApiController extends Controller
             'site' => $car['site'],
             'slot' => $car['slot'],
             'slot_label' => $car['slot_label'],
-            'today_slot' => $todayVisit['slot'] ?? $car['slot'],
+            'today_slot' => $todaySlot ?? $car['slot'],
             'parking' => $car['parking'],
             'instructions' => $car['instructions'],
             'photo' => $car['photo_url'],
@@ -182,9 +390,31 @@ class CustomerApiController extends Controller
         ];
     }
 
+    /** A real visit row for a real car on a date, shaped like a demo visit array. */
+    private function realVisitForDate(array $car, string $date, array $d): ?array
+    {
+        $v = app(Visits::class)->forCarOn((int) $car['id'], $date);
+        if (!$v) {
+            return null;
+        }
+        return $this->visitModelToArray($v);
+    }
+
+    private function visitModelToArray(Visit $v): array
+    {
+        return app(Visits::class)->visitArrayPublic($v) + [
+            'car_id' => $v->car_id,
+            'customer_id' => $v->car?->customer_id,
+            'plate' => $v->car?->plate,
+        ];
+    }
+
     /** A synthesized or real visit for a car on a date (calendar, next visit, recent). */
     private function visitForDate(array $car, string $date, array $d): ?array
     {
+        if (!empty($car['real'])) {
+            return $this->realVisitForDate($car, $date, $d);
+        }
         $today = $d['today'];
         if ($date === $today) {
             $v = collect($d['visits'])->first(fn ($x) => $x['car_id'] === $car['id'] && $x['date'] === $today);
@@ -232,6 +462,21 @@ class CustomerApiController extends Controller
         return null;
     }
 
+    /** Invoices shaped for subscription()/billing: real rows for real customers, demo rows otherwise. */
+    private function invoicesFor(array $c, array $d): array
+    {
+        if (!empty($c['real'])) {
+            $b = app(\App\Services\Billing::class);
+            $b->cronOverdue();
+            return DB::table('invoices')->where('customer_id', $c['id'])->where('status', '!=', 'void')
+                ->orderByDesc('issue_date')->orderByDesc('id')->limit(36)->get()
+                ->map(fn ($i) => $b->invoiceView($i))->all();
+        }
+        $invoices = array_values(array_filter($d['invoices'], fn ($i) => $i['customer_id'] === $c['id']));
+        usort($invoices, fn ($a, $b) => strcmp($b['issue_date'], $a['issue_date']));
+        return $invoices;
+    }
+
     private function subscription(array $customer, array $d, array $invoices): array
     {
         $hx = $this->hx();
@@ -275,6 +520,24 @@ class CustomerApiController extends Controller
 
     private function complaintsFor(array $d, int $customerId): array
     {
+        if ($this->isRealCustomerId($customerId)) {
+            $userId = Customer::whereKey($customerId)->value('user_id');
+            return Complaint::with(['car', 'visit'])->where('customer_id', $userId)
+                ->orderByDesc('id')->limit(10)->get()
+                ->map(fn (Complaint $k) => [
+                    'id' => $k->id,
+                    'visit_id' => $k->visit_id,
+                    'car_id' => $k->car_id,
+                    'status' => $k->status,
+                    'text' => $k->text,
+                    'plate' => $k->car?->plate,
+                    'clean_date' => $k->visit?->date?->toDateString(),
+                    'created_at' => $k->created_at?->format('Y-m-d H:i:s'),
+                    'resolved_at' => $k->resolved_at?->format('Y-m-d H:i:s'),
+                    'resolved_by' => $k->resolved_role,
+                    'resolution_note' => $k->resolution_note,
+                ])->all();
+        }
         $hx = $this->hx();
         // Demo complaints: one resolved, one open for the first customer.
         if ($customerId !== 101) {
@@ -301,6 +564,26 @@ class CustomerApiController extends Controller
 
     private function pressureFor(array $d, int $customerId): array
     {
+        if ($this->isRealCustomerId($customerId)) {
+            $carIds = Car::where('customer_id', $customerId)->pluck('id');
+            return DB::table('pressure_recs')->whereIn('car_id', $carIds)
+                ->orderByDesc('id')->limit(10)->get()
+                ->map(function ($r) {
+                    $emp = $r->employee_id ? \App\Models\User::whereKey($r->employee_id)->value('name') : null;
+                    return [
+                        'id' => $r->id,
+                        'car_id' => $r->car_id,
+                        'visit_id' => $r->visit_id,
+                        'status' => $r->status === 'done' ? 'done' : 'open',
+                        'note' => $r->note,
+                        'by' => $emp,
+                        'created_at' => (string) $r->created_at,
+                        'photo' => $this->fileUrl($r->photo),
+                        'done' => $r->status === 'done',
+                        'done_at' => $r->done_at ? (string) $r->done_at : null,
+                    ];
+                })->all();
+        }
         if ($customerId !== 101) {
             return [];
         }
@@ -316,11 +599,39 @@ class CustomerApiController extends Controller
 
     private function nightRequestsFor(array $d, int $customerId): array
     {
-        return [];
+        if (!$this->isRealCustomerId($customerId)) {
+            return [];
+        }
+        $hx = $this->hx();
+        return DB::table('night_requests')->whereIn('car_id', Car::where('customer_id', $customerId)->pluck('id'))
+            ->where('date', '>=', now()->toDateString())->whereIn('status', ['pending', 'confirmed'])
+            ->orderBy('date')->get()
+            ->map(function ($n) use ($hx) {
+                $parts = explode('-', (string) $n->time_window);
+                $label = isset($parts[1]) ? $hx->slotLabel($parts[0]) . ' to ' . $hx->slotLabel($parts[1]) : (string) $n->time_window;
+                return [
+                    'id' => $n->id,
+                    'date' => (string) $n->date,
+                    'window_label' => $label,
+                    'status' => $n->status,
+                    'price' => $n->price !== null ? (int) $n->price : null,
+                    'admin_note' => $n->admin_note,
+                ];
+            })->all();
     }
 
     private function teamFor(array $car, array $d): array
     {
+        if (!empty($car['real']) && $car['team_id']) {
+            return Employee::where('team_id', $car['team_id'])->where('kind', 'worker')->with('user')->get()
+                ->filter(fn ($e) => $e->user)->map(fn ($e) => [
+                    'id' => $e->user->id,
+                    'name' => $e->user->name,
+                    'photo' => $this->fileUrl($e->photo),
+                    'verified' => $e->police_status === 'verified',
+                    'title' => $e->job_title,
+                ])->values()->all();
+        }
         $members = array_values(array_filter($d['employees'], fn ($e) => $e['team_id'] === $car['team_id'] && $e['kind'] === 'worker'));
         return array_map(fn ($m) => [
             'id' => $m['id'], 'name' => $m['name'], 'photo' => $m['photo_url'],
@@ -336,8 +647,7 @@ class CustomerApiController extends Controller
         $hx = $this->hx();
         $cars = $this->carsFor($d, $c['id']);
         $car = $this->carById($d, $c['id'], $request->query('car_id'));
-        $invoices = array_values(array_filter($d['invoices'], fn ($i) => $i['customer_id'] === $c['id']));
-        usort($invoices, fn ($a, $b) => strcmp($b['issue_date'], $a['issue_date']));
+        $invoices = $this->invoicesFor($c, $d);
 
         $today = null;
         $next = null;
@@ -390,7 +700,9 @@ class CustomerApiController extends Controller
         $carOut = $car ? $this->carShape($car, $d) : null;
 
         return $this->ok([
-            'unread' => 0,
+            'unread' => !empty($c['real'])
+                ? (int) DB::table('notifications')->where('user_id', $this->me()['user']->id)->whereNull('read_at')->count()
+                : 0,
             'cars' => $carsOut,
             'car' => $carOut,
             'today' => $today,
@@ -402,7 +714,7 @@ class CustomerApiController extends Controller
             'night_requests' => $this->nightRequestsFor($d, $c['id']),
             'complaints' => $this->complaintsFor($d, $c['id']),
             'pressure' => $this->pressureFor($d, $c['id']),
-            'has_partners' => count($d['partners']) > 0,
+            'has_partners' => Partner::where('active', true)->exists(),
             'team' => $car ? $this->teamFor($car, $d) : [],
             'recent' => $recent,
         ]);
@@ -412,7 +724,29 @@ class CustomerApiController extends Controller
 
     public function visit(Request $request, $id)
     {
-        ['d' => $d, 'customer' => $c] = $this->me();
+        ['user' => $user, 'd' => $d, 'customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $v = Visit::with(['car.customer', 'car.team', 'car.site', 'car.perfume', 'employee'])->find((int) $id);
+            if (!$v || !$v->car || (int) $v->car->customer_id !== (int) $c['id']) {
+                return $this->fail('Visit not found.', 404);
+            }
+            $visitArr = $this->visitModelToArray($v);
+            $rateable = $v->status === 'done' && !$v->rating && $v->date->toDateString() >= date('Y-m-d', strtotime('-1 day'));
+            $k = Complaint::where('visit_id', $v->id)->where('customer_id', $user->id)->first();
+            $complaint = $k ? [
+                'id' => $k->id, 'visit_id' => $k->visit_id, 'car_id' => $k->car_id, 'status' => $k->status,
+                'text' => $k->text, 'plate' => $v->car->plate, 'clean_date' => $v->date->toDateString(),
+                'created_at' => $k->created_at?->format('Y-m-d H:i:s'), 'resolved_at' => $k->resolved_at?->format('Y-m-d H:i:s'),
+                'resolved_by' => $k->resolved_role, 'resolution_note' => $k->resolution_note,
+            ] : null;
+            $canComplain = in_array($v->status, ['done', 'absent', 'in_progress', 'missed'], true) && !$k;
+            return $this->ok([
+                'visit' => $this->visitShape($visitArr, $d, $rateable),
+                'car' => $this->carShape($this->realCarArray($v->car->loadMissing(['team', 'site', 'perfume'])), $d),
+                'complaint' => $complaint,
+                'can_complain' => $canComplain,
+            ]);
+        }
         $visit = null;
         $car = null;
         foreach ($this->carsFor($d, $c['id']) as $cc) {
@@ -506,6 +840,25 @@ class CustomerApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
+        ['user' => $user, 'customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $visit = Visit::with('car')->find((int) $request->input('visit_id'));
+            if (!$visit || !$visit->car || (int) $visit->car->customer_id !== (int) $c['id']) {
+                return $this->fail('Visit not found.', 404);
+            }
+            if ($visit->status !== 'done') {
+                return $this->fail('This visit cannot be rated yet.', 422);
+            }
+            if ($visit->rating) {
+                return $this->fail('This visit is already rated.', 422);
+            }
+            $visit->update([
+                'rating' => (int) $request->input('rating'),
+                'rating_note' => $request->input('note'),
+                'rated_at' => now(),
+            ]);
+            return $this->ok(['message' => 'Thank you for the rating.']);
+        }
         return $this->ok(['message' => 'Thank you for the rating.']);
     }
 
@@ -518,11 +871,61 @@ class CustomerApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
+        ['user' => $user, 'customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $visit = Visit::with('car')->find((int) $request->input('visit_id'));
+            if (!$visit || !$visit->car || (int) $visit->car->customer_id !== (int) $c['id']) {
+                return $this->fail('Visit not found.', 404);
+            }
+            if (!in_array($visit->status, ['done', 'absent', 'in_progress', 'missed'], true)) {
+                return $this->fail('You can complain once the visit is finished.', 422);
+            }
+            if (Complaint::where('visit_id', $visit->id)->where('customer_id', $user->id)->exists()) {
+                return $this->fail('You already sent a complaint about this visit.', 422);
+            }
+            Complaint::create([
+                'customer_id' => $user->id,
+                'car_id' => $visit->car_id,
+                'visit_id' => $visit->id,
+                'employee_id' => $visit->employee_id,
+                'team_id' => $visit->team_id ?? $visit->car->team_id,
+                'text' => $request->input('text'),
+                'status' => 'open',
+            ]);
+            $teamId = $visit->team_id ?? $visit->car->team_id;
+            $team = $teamId ? \App\Models\Team::with('site')->find($teamId) : null;
+            $supId = $team?->supervisor_id ?? $team?->site?->supervisor_id;
+            if ($supId) {
+                \App\Services\Notifier::to((int) $supId, 'complaint',
+                    'New complaint: ' . $visit->car->plate,
+                    mb_substr((string) $request->input('text'), 0, 200), 'today');
+            }
+            \App\Services\Notifier::role('admin', 'complaint',
+                'New complaint: ' . $visit->car->plate,
+                $user->name . ': ' . mb_substr((string) $request->input('text'), 0, 160), 'requests');
+            return $this->ok(['message' => 'Complaint sent. Your team and HEXAGON have been told.']);
+        }
         return $this->ok(['message' => 'Complaint sent. Your team and HEXAGON have been told.']);
     }
 
     public function resolveComplaint(Request $request, $id)
     {
+        ['user' => $user, 'customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $k = Complaint::where('id', (int) $id)->where('customer_id', $user->id)->first();
+            if (!$k) {
+                return $this->fail('Complaint not found.', 404);
+            }
+            if ($k->status === 'open') {
+                $k->update([
+                    'status' => 'resolved',
+                    'resolved_role' => 'customer',
+                    'resolved_by' => $user->id,
+                    'resolved_at' => now(),
+                    'resolution_note' => $request->input('note'),
+                ]);
+            }
+        }
         return $this->ok(['message' => 'Complaint marked resolved. Thank you.']);
     }
 
@@ -530,6 +933,34 @@ class CustomerApiController extends Controller
     {
         ['d' => $d, 'customer' => $c] = $this->me();
         $car = $this->carById($d, $c['id'], $request->query('car_id'));
+        if (!empty($car['real'])) {
+            $e = Employee::where('user_id', (int) $id)->where('kind', 'worker')->with('user', 'site', 'team')->first();
+            if (!$e || !$e->user || (int) $e->team_id !== (int) $car['team_id']) {
+                return $this->fail('Team member not found.', 404);
+            }
+            $washes = Visit::where('employee_id', $e->user_id)->count();
+            $agg = Visit::where('employee_id', $e->user_id)->whereNotNull('rating')
+                ->selectRaw('AVG(rating) a, COUNT(*) c')->first();
+            return $this->ok([
+                'name' => $e->user->name,
+                'photo' => $this->fileUrl($e->photo),
+                'title' => $e->job_title,
+                'code' => $e->code,
+                'area' => $e->site?->name ?? $car['site'],
+                'team' => $e->team?->name ?? $car['team'],
+                'joined' => $e->join_date?->toDateString(),
+                'cnic' => $e->cnic,
+                'washes' => $washes,
+                'rating' => $agg->a !== null ? round((float) $agg->a, 1) : null,
+                'ratings' => (int) ($agg->c ?? 0),
+                'police' => [
+                    'status' => $e->police_status === 'verified' ? 'verified' : 'pending',
+                    'ref' => $e->police_ref,
+                    'date' => $e->police_date?->toDateString(),
+                    'doc' => $this->fileUrl($e->police_doc),
+                ],
+            ]);
+        }
         $emp = collect($d['employees'])->firstWhere('id', (int) $id);
         if (!$emp) {
             return $this->fail('Team member not found.', 404);
@@ -564,16 +995,55 @@ class CustomerApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
+        ['customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $carId = (int) $request->input('car_id');
+            $date = $request->input('date');
+            $owns = Car::whereKey($carId)->where('customer_id', $c['id'])->exists();
+            if (!$owns) {
+                return $this->fail('Car not found.', 404);
+            }
+            $visit = Visit::where('car_id', $carId)->whereDate('date', $date)->where('kind', 'daily')->first();
+            if ($visit && !in_array($visit->status, ['scheduled', null], true)) {
+                return $this->fail('This interior clean can no longer be cancelled.', 422);
+            }
+            DB::table('interior_requests')->where('car_id', $carId)->where('date', $date)->delete();
+            if ($visit && $visit->status === 'scheduled') {
+                $visit->update(['interior_due' => false]);
+            }
+        }
         return $this->ok(['message' => 'Interior clean cancelled. It is back in this month’s allowance.']);
     }
 
     public function pressureDone(Request $request)
     {
+        ['customer' => $c] = $this->me();
+        if (!empty($c['real']) && $request->filled('id')) {
+            $carIds = Car::where('customer_id', $c['id'])->pluck('id');
+            DB::table('pressure_recs')->where('id', (int) $request->input('id'))
+                ->whereIn('car_id', $carIds)->where('status', '!=', 'done')
+                ->update(['status' => 'done', 'done_at' => now(), 'updated_at' => now()]);
+        }
         return $this->ok(['message' => 'Updated.']);
     }
 
     public function cancelNight(Request $request)
     {
+        ['customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $n = DB::table('night_requests')->where('id', (int) $request->input('id'))
+                ->where('customer_id', $this->me()['user']->id)->first();
+            if (!$n || !in_array($n->status, ['pending', 'confirmed'], true)) {
+                return $this->fail('This request can no longer be cancelled.', 422);
+            }
+            DB::table('night_requests')->where('id', $n->id)->update(['status' => 'cancelled', 'updated_at' => now()]);
+            if ($n->visit_id) {
+                Visit::where('id', $n->visit_id)->where('status', 'scheduled')->delete();
+            } else {
+                Visit::where('car_id', $n->car_id)->whereDate('date', $n->date)->where('kind', 'night')
+                    ->where('status', 'scheduled')->delete();
+            }
+        }
         return $this->ok(['message' => 'Night request cancelled.']);
     }
 
@@ -607,9 +1077,22 @@ class CustomerApiController extends Controller
         $nowSlot = date('H:i', strtotime('-30 minutes'));
         // Slots already taken by other cars of the same team that day.
         $taken = [];
-        foreach ($d['cars'] as $other) {
-            if ($other['team_id'] === $car['team_id'] && $other['id'] !== $car['id'] && $other['active'] && $other['slot']) {
-                $taken[$other['slot']] = true;
+        if (!empty($car['real'])) {
+            $slotsTaken = Visit::whereDate('date', $date)->where('kind', 'daily')
+                ->whereHas('car', fn ($q) => $q->where('team_id', $car['team_id'])->where('active', true)->where('id', '!=', $car['id']))
+                ->pluck('slot')->all();
+            foreach ($slotsTaken as $s) {
+                $taken[$s] = true;
+            }
+            // Also honour one-off overrides on other cars.
+            foreach (DB::table('slot_overrides')->where('date', $date)->where('car_id', '!=', $car['id'])->pluck('slot', 'car_id') as $cid => $s) {
+                $taken[$s] = true;
+            }
+        } else {
+            foreach ($d['cars'] as $other) {
+                if ($other['team_id'] === $car['team_id'] && $other['id'] !== $car['id'] && $other['active'] && $other['slot']) {
+                    $taken[$other['slot']] = true;
+                }
             }
         }
         $slots = [];
@@ -642,6 +1125,39 @@ class CustomerApiController extends Controller
         ]);
         if ($v->fails()) {
             return $this->invalid($v);
+        }
+        ['customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $car = Car::whereKey((int) $request->input('car_id'))->where('customer_id', $c['id'])->first();
+            if (!$car) {
+                return $this->fail('Car not found.', 404);
+            }
+            $date = $request->input('date');
+            $slot = $request->input('slot');
+            $scope = $request->input('scope') === 'always' ? 'always' : 'day';
+            $grid = $this->slotGrid();
+            if (!in_array($slot, $grid, true)) {
+                return $this->fail('Pick a valid time.', 422, 'slot');
+            }
+            if ($scope === 'always') {
+                $old = $car->slot;
+                $car->update(['slot' => $slot]);
+                DB::table('slot_changes')->insert([
+                    'car_id' => $car->id, 'scope' => 'always', 'date' => null,
+                    'old_slot' => $old, 'new_slot' => $slot, 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            } else {
+                DB::table('slot_overrides')->updateOrInsert(
+                    ['car_id' => $car->id, 'date' => $date],
+                    ['slot' => $slot, 'updated_at' => now(), 'created_at' => now()]
+                );
+                DB::table('slot_changes')->insert([
+                    'car_id' => $car->id, 'scope' => 'day', 'date' => $date,
+                    'old_slot' => null, 'new_slot' => $slot, 'created_at' => now(), 'updated_at' => now(),
+                ]);
+                Visit::where('car_id', $car->id)->whereDate('date', $date)->where('kind', 'daily')
+                    ->where('status', 'scheduled')->update(['slot' => $slot]);
+            }
         }
         return $this->ok(['message' => 'Time changed. Your team has been told.']);
     }
@@ -684,6 +1200,54 @@ class CustomerApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
+        ['user' => $user, 'd' => $d, 'customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $settings = $this->hx()->settings();
+            if ((string) ($settings['night_service'] ?? '0') !== '1') {
+                return $this->fail('Night service is not available right now.', 422);
+            }
+            $car = Car::whereKey((int) $request->input('car_id'))->where('customer_id', $c['id'])->first();
+            if (!$car) {
+                return $this->fail('Car not found.', 404);
+            }
+            $windows = array_filter(array_map('trim', explode(',', (string) ($settings['night_windows'] ?? ''))));
+            $window = $request->input('window');
+            if (!in_array($window, $windows, true)) {
+                return $this->fail('Choose one of the listed time windows.', 422, 'window');
+            }
+            $date = $request->input('date');
+            $today = now()->toDateString();
+            if ($date < $today || $date > date('Y-m-d', strtotime($today . ' +2 days'))) {
+                return $this->fail('Night service can be booked for today or the next 2 days.', 422, 'date');
+            }
+            if ($date === $today && explode('-', $window)[0] <= date('H:i', strtotime('+1 hour'))) {
+                return $this->fail('That window starts too soon. Choose a later one.', 422, 'window');
+            }
+            if (DB::table('night_requests')->where('car_id', $car->id)->where('date', $date)
+                ->whereIn('status', ['pending', 'confirmed'])->exists()) {
+                return $this->fail('You already have a night request for this car on that date.', 409, 'date');
+            }
+            DB::table('night_requests')->insert([
+                'car_id' => $car->id,
+                'customer_id' => $user->id,
+                'date' => $date,
+                'time_window' => $window,
+                'reason' => $request->input('reason'),
+                'note' => $request->input('note') ?: null,
+                'status' => 'pending',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $hx = $this->hx();
+            $parts = explode('-', $window);
+            $label = isset($parts[1]) ? $hx->slotLabel($parts[0]) . ' to ' . $hx->slotLabel($parts[1]) : $window;
+            \App\Services\Notifier::role('admin', 'night_request',
+                'Night service request: ' . $car->plate,
+                ($request->input('reason') === 'unsatisfied' ? 'Not happy with the clean' : 'Event, needs a fresh clean')
+                . '. ' . \Carbon\Carbon::parse($date)->format('j M Y') . ', ' . $label . '. ' . $user->name . '.',
+                'requests');
+            return $this->ok(['request' => ['id' => DB::table('night_requests')->latest('id')->value('id')], 'message' => 'Request sent. We will confirm on WhatsApp and here.']);
+        }
         return $this->ok(['message' => 'Request sent. We will confirm on WhatsApp and here.']);
     }
 
@@ -691,9 +1255,10 @@ class CustomerApiController extends Controller
 
     public function perfumes(Request $request)
     {
-        ['d' => $d] = $this->me();
-        $items = array_values(array_filter($d['perfumes'], fn ($p) => $p['active']));
-        return $this->ok(['items' => array_map(fn ($p) => ['id' => $p['id'], 'name' => $p['name'], 'note' => $p['note'], 'hue' => $p['hue']], $items)]);
+        $items = DB::table('perfumes')->where('active', true)->whereNull('deleted_at')->orderBy('sort')->orderBy('id')->get()
+            ->map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'note' => $p->note, 'hue' => (int) $p->hue])
+            ->values();
+        return $this->ok(['items' => $items]);
     }
 
     public function updateCar(Request $request)
@@ -703,9 +1268,45 @@ class CustomerApiController extends Controller
         if (!$car) {
             return $this->fail('Car not found.', 404);
         }
+        if ($request->has('perfume_id') || $request->has('instructions')) {
+            $customer = Customer::where('user_id', Auth::id())->first();
+            $realCar = $customer
+                ? Car::where('customer_id', $customer->id)->where('plate', $car['plate'])->first()
+                : null;
+            if ($realCar) {
+                $update = [];
+                if ($request->has('perfume_id')) {
+                    $perfumeId = $request->input('perfume_id');
+                    if ($perfumeId && !DB::table('perfumes')->where('id', (int) $perfumeId)->where('active', true)->whereNull('deleted_at')->exists()) {
+                        return $this->fail('Perfume not found.', 422, 'perfume_id');
+                    }
+                    $update['perfume_id'] = $perfumeId ?: null;
+                }
+                if ($request->has('instructions')) {
+                    $update['instructions'] = trim((string) $request->input('instructions'));
+                }
+                $realCar->update($update);
+                $realCar->load('perfume');
+                $car['perfume_id'] = $realCar->perfume_id;
+                $car['perfume_name'] = $realCar->perfume?->name;
+                $car['perfume_hue'] = $realCar->perfume ? (int) $realCar->perfume->hue : 0;
+                $car['instructions'] = $realCar->instructions;
+                $car['_model'] = $realCar;
+            }
+        }
         if ($request->has('perfume_id')) {
             $car['perfume_id'] = $request->input('perfume_id') ?: null;
-            $car['perfume'] = $car['perfume_id'] ? ['id' => $car['perfume_id'], 'name' => collect($d['perfumes'])->firstWhere('id', $car['perfume_id'])['name'] ?? ''] : null;
+            $realPerfume = $car['perfume_id'] ? DB::table('perfumes')->where('id', (int) $car['perfume_id'])->whereNull('deleted_at')->first() : null;
+            $car['perfume'] = $realPerfume ? ['id' => $realPerfume->id, 'name' => $realPerfume->name, 'hue' => (int) $realPerfume->hue] : null;
+            if ($realPerfume) {
+                $entry = ['id' => $realPerfume->id, 'name' => $realPerfume->name, 'note' => $realPerfume->note, 'hue' => (int) $realPerfume->hue, 'sort' => 0, 'active' => 1, 'cars' => 0];
+                $existing = collect($d['perfumes'])->search(fn ($p) => $p['id'] == $realPerfume->id);
+                if ($existing === false) {
+                    $d['perfumes'][] = $entry;
+                } else {
+                    $d['perfumes'][$existing] = $entry;
+                }
+            }
         }
         if ($request->has('instructions')) {
             $car['instructions'] = trim((string) $request->input('instructions'));
@@ -727,6 +1328,39 @@ class CustomerApiController extends Controller
         $invoices = array_values(array_filter($d['invoices'], fn ($i) => $i['customer_id'] === $c['id']));
         $sub = $this->subscription($c, $d, $invoices);
         $suspended = $sub['status'] === 'suspended';
+
+        if (!empty($car['real'])) {
+            $carId = (int) $car['id'];
+            $bookedRows = DB::table('interior_requests')->where('car_id', $carId)->get();
+            $bookedDates = $bookedRows->map(fn ($r) => (string) $r->date)->all();
+            $usedByMonth = $bookedRows->groupBy(fn ($r) => substr((string) $r->date, 0, 7))->map->count();
+            $dates = [];
+            $cursor = strtotime($d['today']);
+            $count = 0;
+            while ($count < 28 && $cursor < strtotime($d['today'] . ' +45 days')) {
+                $cursor += 86400;
+                $dt = date('Y-m-d', $cursor);
+                if (!app(Visits::class)->isServiceDay($dt)) {
+                    continue;
+                }
+                $m = substr($dt, 0, 7);
+                $dates[] = [
+                    'date' => $dt,
+                    'start' => $m . '-01',
+                    'end' => date('Y-m-t', strtotime($dt)),
+                    'left' => max(0, $quota - (int) ($usedByMonth[$m] ?? 0)),
+                    'booked' => in_array($dt, $bookedDates, true),
+                ];
+                $count++;
+            }
+            $nowUsed = (int) ($usedByMonth[now()->format('Y-m')] ?? 0);
+            return $this->ok([
+                'quota' => $quota,
+                'suspended' => $suspended,
+                'now' => ['left' => max(0, $quota - $nowUsed), 'quota' => $quota, 'end' => date('Y-m-t')],
+                'dates' => $dates,
+            ]);
+        }
 
         $dates = [];
         $cursor = strtotime($d['today']);
@@ -782,6 +1416,32 @@ class CustomerApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
+        ['customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $car = Car::whereKey((int) $request->input('car_id'))->where('customer_id', $c['id'])->first();
+            if (!$car) {
+                return $this->fail('Car not found.', 404);
+            }
+            $carId = $car->id;
+            $date = $request->input('date');
+            if (DB::table('interior_requests')->where('car_id', $carId)->where('date', $date)->exists()) {
+                return $this->fail('That day is already booked.', 422);
+            }
+            if (!app(Visits::class)->isServiceDay($date)) {
+                return $this->fail('We do not clean interiors on that day.', 422);
+            }
+            $quota = (int) ($this->hx()->settings()['interior_quota'] ?? 4);
+            $used = DB::table('interior_requests')->where('car_id', $carId)
+                ->where('date', 'like', substr($date, 0, 7) . '%')->count();
+            if ($used >= $quota) {
+                return $this->fail('This month’s interior allowance is used up.', 422);
+            }
+            DB::table('interior_requests')->insert([
+                'car_id' => $carId, 'date' => $date, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            Visit::where('car_id', $carId)->whereDate('date', $date)->where('kind', 'daily')
+                ->where('status', 'scheduled')->update(['interior_due' => true]);
+        }
         return $this->ok(['message' => 'Interior clean booked. Keep your keys available that day.']);
     }
 
@@ -789,37 +1449,59 @@ class CustomerApiController extends Controller
 
     public function partners(Request $request)
     {
-        ['d' => $d] = $this->me();
-        $enabled = (int) ($d['settings']['qr_discounts'] ?? 0) === 1;
-        $items = array_map(fn ($p) => [
-            'id' => $p['id'], 'name' => $p['name'], 'kind' => $p['kind'], 'offer' => $p['offer'],
-            'area' => $p['area'], 'details' => $p['details'], 'phone' => $p['phone'], 'map_url' => $p['map_url'],
-        ], array_values(array_filter($d['partners'], fn ($p) => $p['active'])));
+        $enabled = (int) ($this->hx()->settings()['qr_discounts'] ?? 0) === 1;
+        $items = Partner::where('active', true)->orderBy('sort')->orderBy('name')->get()
+            ->map(fn ($p) => [
+                'id' => $p->id,
+                'name' => $p->name,
+                'kind' => $p->kind,
+                'offer' => $p->offer,
+                'area' => $p->area,
+                'details' => $p->details,
+                'phone' => $p->phone,
+                'map_url' => $p->map_url,
+            ])->values();
         return $this->ok(['enabled' => $enabled, 'items' => $items]);
     }
 
     public function pass(Request $request, $id)
     {
-        ['d' => $d, 'customer' => $c] = $this->me();
-        $partner = collect($d['partners'])->firstWhere('id', (int) $id);
-        if (!$partner) {
-            return $this->fail('Partner not found.', 404);
-        }
-        if (!(int) ($d['settings']['qr_discounts'] ?? 0)) {
+        $user = Auth::user();
+        if (!(int) ($this->hx()->settings()['qr_discounts'] ?? 0)) {
             return $this->fail('Partner discounts are coming soon.', 409);
         }
-        $cars = $this->carsFor($d, $c['id']);
-        $invoices = array_values(array_filter($d['invoices'], fn ($i) => $i['customer_id'] === $c['id']));
-        $sub = $this->subscription($c, $d, $invoices);
+        $partner = Partner::where('active', true)->find((int) $id);
+        if (!$partner) {
+            return $this->fail('This partner offer is no longer available.', 404);
+        }
+
+        $customer = Customer::where('user_id', $user->id)->first();
+        $plates = $customer
+            ? Car::where('customer_id', $customer->id)->where('active', true)->orderBy('id')->pluck('plate')->all()
+            : [];
+        $valid = $user->status === 'active'
+            && $customer
+            && $customer->sub_end
+            && $customer->sub_end->gte(now()->toDateString());
+
+        if ($valid && !PerkUse::where('partner_id', $partner->id)
+            ->where('customer_id', $user->id)
+            ->where('created_at', '>=', now()->subMinutes(30)->toDateTimeString())
+            ->exists()) {
+            PerkUse::create(['partner_id' => $partner->id, 'customer_id' => $user->id, 'created_at' => now()]);
+        }
+        $uses = (int) PerkUse::where('partner_id', $partner->id)->where('customer_id', $user->id)->count();
+
         return $this->ok([
-            'partner' => ['name' => $partner['name'], 'area' => $partner['area'], 'offer' => $partner['offer']],
+            'partner' => ['name' => $partner->name, 'area' => $partner->area, 'offer' => $partner->offer],
             'member' => [
-                'name' => $c['name'],
-                'plates' => array_map(fn ($cc) => $cc['plate'], $cars),
-                'valid' => in_array($sub['status'], ['active', 'ending'], true),
-                'sub_end' => $sub['sub_end'],
+                'name' => $user->name,
+                'plates' => $plates,
+                'valid' => $valid,
+                'sub_end' => $customer?->sub_end?->toDateString(),
+                'since' => $customer?->sub_start?->toDateString(),
             ],
-            'uses' => $partner['uses'] ?? 0,
+            'uses' => $uses,
         ]);
     }
 
@@ -828,9 +1510,32 @@ class CustomerApiController extends Controller
     public function billing(Request $request)
     {
         ['d' => $d, 'customer' => $c, 'user' => $user] = $this->me();
-        $invoices = array_values(array_filter($d['invoices'], fn ($i) => $i['customer_id'] === $c['id']));
-        usort($invoices, fn ($a, $b) => strcmp($b['issue_date'], $a['issue_date']));
+        $invoices = $this->invoicesFor($c, $d);
         $sub = $this->subscription($c, $d, $invoices);
+        if (!empty($c['real'])) {
+            $b = app(\App\Services\Billing::class);
+            // Ensure a referral code exists, like the original billing endpoint.
+            $custRow = Customer::where('user_id', $user->id)->first();
+            if ($custRow && !$custRow->referral_code) {
+                $base = strtoupper(preg_replace('/[^A-Za-z]/', '', explode(' ', $user->name)[0])) ?: 'HEX';
+                $code = substr($base, 0, 6) . random_int(10, 99);
+                $custRow->update(['referral_code' => $code]);
+                $c['referral_code'] = $code;
+            }
+            return $this->ok([
+                'subscription' => array_merge($sub, [
+                    'plan' => $b->planName($c['id']),
+                    'price' => $b->monthlyPrice($c['id']),
+                    'cars' => $b->activeCarCount($c['id']),
+                    'auto_renew' => (bool) $custRow->auto_renew,
+                ]),
+                'invoices' => $invoices,
+                'business' => $this->hx()->business(),
+                'methods' => $this->hx()->methods(),
+                'referral_code' => $c['referral_code'],
+                'referrals' => (int) Customer::where('referred_by', $user->id)->count(),
+            ]);
+        }
         $referrals = $c['id'] === 101 ? 1 : 0;
         return $this->ok([
             'subscription' => $sub,
@@ -845,6 +1550,18 @@ class CustomerApiController extends Controller
     public function invoice(Request $request, $id)
     {
         ['d' => $d, 'customer' => $c] = $this->me();
+        if (!empty($c['real'])) {
+            $inv = DB::table('invoices')->where('id', (int) $id)
+                ->where('customer_id', $c['id'])->where('status', '!=', 'void')->first();
+            if (!$inv) {
+                return $this->fail('Invoice not found.', 404);
+            }
+            return $this->ok([
+                'invoice' => app(\App\Services\Billing::class)->invoiceView($inv),
+                'business' => $this->hx()->business(),
+                'methods' => $this->hx()->methods(),
+            ]);
+        }
         $inv = collect($d['invoices'])->first(fn ($i) => $i['id'] === (int) $id && $i['customer_id'] === $c['id']);
         if (!$inv) {
             return $this->fail('Invoice not found.', 404);
@@ -878,14 +1595,5 @@ class CustomerApiController extends Controller
                 'support_hours' => $biz['support_hours'],
             ],
         ]);
-    }
-
-    private function phoneLocal(?string $phone): ?string
-    {
-        $digits = preg_replace('/\D/', '', (string) $phone);
-        if (str_starts_with($digits, '92')) {
-            return '0' . substr($digits, 2);
-        }
-        return $phone;
     }
 }

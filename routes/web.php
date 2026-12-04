@@ -14,6 +14,9 @@ use App\Http\Controllers\Api\NotificationApiController;
 use App\Http\Controllers\Api\PushApiController;
 use App\Http\Controllers\Api\FileApiController;
 
+// Public read-only invoice/receipt (linked from WhatsApp messages)
+Route::get('/invoice/{number}', [\App\Http\Controllers\PublicInvoiceController::class, 'show'])->name('invoice.public');
+
 // Authentication routes
 Route::get('/', [AuthController::class, 'login'])->name('login');
 Route::post('/login', [AuthController::class, 'authenticate'])->name('authenticate');
@@ -99,6 +102,7 @@ Route::prefix('admin/data')->name('admin.data.')->middleware(['auth', 'role:admi
     Route::post('/partners', [AdminApiController::class, 'partnersStore'])->name('partners.store');
     Route::get('/perfumes', [AdminApiController::class, 'perfumesIndex'])->name('perfumes.index');
     Route::post('/perfumes', [AdminApiController::class, 'perfumesStore'])->name('perfumes.store');
+    Route::post('/perfumes/{id}/delete', [AdminApiController::class, 'perfumesDelete'])->name('perfumes.delete');
     Route::get('/admins', [AdminApiController::class, 'adminsIndex'])->name('admins.index');
     Route::post('/admins', [AdminApiController::class, 'adminsStore'])->name('admins.store');
     Route::get('/audit', [AdminApiController::class, 'audit'])->name('audit');

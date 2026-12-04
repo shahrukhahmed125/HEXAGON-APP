@@ -51,6 +51,11 @@ class Car extends Model
         return $this->belongsTo(Team::class);
     }
 
+    public function perfume(): BelongsTo
+    {
+        return $this->belongsTo(Perfume::class);
+    }
+
     public function visits(): HasMany
     {
         return $this->hasMany(Visit::class);

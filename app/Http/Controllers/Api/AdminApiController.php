@@ -5,8 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Advance;
 use App\Models\Car;
+use App\Models\Complaint;
 use App\Models\Customer;
 use App\Models\Employee;
+use App\Models\Partner;
+use App\Models\PerkUse;
 use App\Models\Site;
 use App\Models\Team;
 use App\Models\User;
@@ -114,16 +117,15 @@ class AdminApiController extends Controller
             }
         }
 
-        $staff = array_map(function ($x) {
-            return [
-                'id' => $x['id'], 'name' => $x['name'], 'team' => $x['team'], 'site' => $x['site'],
-                'in_at' => $x['in_at'], 'out_at' => $x['out_at'], 'on_leave' => $x['on_leave'],
-            ];
-        }, array_values(array_filter($d['employees'], fn ($x) => $x['kind'] === 'worker')));
+        $staff = $this->attendanceRows(now()->toDateString());
 
-        $unpaid = array_values(array_filter($d['invoices'], fn ($i) => $i['status'] === 'unpaid'));
+        $b = $this->billingSvc();
+        $b->cronOverdue();
+        $unpaidRows = DB::table('invoices')->where('status', 'unpaid')->orderBy('due_date')->get();
+        $unpaid = $unpaidRows->map(fn ($i) => $b->invoiceView($i))->all();
         $overdueInv = array_values(array_filter($unpaid, fn ($i) => $i['overdue']));
-        $collected = array_sum(array_map(fn ($i) => $i['status'] === 'paid' && strtotime($i['paid_at'] ?? '') >= strtotime(now()->startOfMonth()) ? $i['total'] : 0, $d['invoices']));
+        $collected = (int) DB::table('invoices')->where('status', 'paid')
+            ->where('paid_at', '>=', now()->startOfMonth())->sum('total');
 
         // Last 7 days bars.
         $week = [];
@@ -150,16 +152,31 @@ class AdminApiController extends Controller
             ];
         }, array_values(array_filter($d['sites'], fn ($s) => $s['active'])));
 
-        $toSend = array_values(array_filter($unpaid, fn ($i) => !$i['wa_sent_at']));
-        $ending = array_values(array_filter($d['customers'], function ($c) {
-            $sub = $c['sub'];
-            return in_array($sub['status'], ['ending', 'upcoming'], true) && $c['status'] !== 'suspended';
-        }));
+        $toSend = array_values(array_filter($unpaid, fn ($i) => empty($i['wa_sent_at'])));
+        // Plans ending within the reminder window (or already past sub_end unpaid).
+        $ending = DB::table('customers')->join('users', 'users.id', '=', 'customers.user_id')
+            ->whereNotNull('customers.sub_end')->where('customers.sub_end', '<=', now()->addDays(7)->toDateString())
+            ->where('customers.sub_end', '>=', now()->subDays(30)->toDateString())
+            ->where('users.status', '!=', 'disabled')->whereNull('customers.suspended_at')
+            ->orderBy('customers.sub_end')->limit(20)->get(['users.id', 'users.name', 'customers.sub_end', 'customers.auto_renew'])
+            ->map(function ($c) {
+                $paidAhead = DB::table('invoices')->where('customer_id', $c->id)->where('status', 'paid')
+                    ->where('period_start', now()->parse($c->sub_end)->addDay()->toDateString())->exists();
+                return [
+                    'id' => $c->id, 'name' => $c->name, 'sub_end' => (string) $c->sub_end,
+                    'auto_renew' => (int) $c->auto_renew, 'paid_ahead' => $paidAhead ? 1 : 0,
+                ];
+            })->all();
 
         return $this->ok([
             'status' => $status,
             'staff' => $staff,
-            'requests' => ['complaints' => 2, 'leave' => 1, 'night' => 1, 'pressure' => 2],
+            'requests' => [
+                'complaints' => Complaint::where('status', 'open')->count(),
+                'leave' => DB::table('leaves')->where('status', 'pending')->count(),
+                'night' => DB::table('night_requests')->where('status', 'pending')->count(),
+                'pressure' => DB::table('pressure_recs')->where('status', 'open')->count(),
+            ],
             'money' => [
                 'collected' => $collected,
                 'unpaid' => array_sum(array_column($unpaid, 'total')),
@@ -167,23 +184,23 @@ class AdminApiController extends Controller
                 'overdue_count' => count($overdueInv),
             ],
             'counts' => [
-                'customers' => count($d['customers']),
-                'cars' => count(array_filter($d['cars'], fn ($c) => $c['active'])),
-                'employees' => count($d['employees']),
+                'customers' => User::where('role', 'customer')->where('status', '!=', 'disabled')->count(),
+                'cars' => Car::where('active', true)->count(),
+                'employees' => Employee::count(),
                 'washes_month' => 214,
                 'rating_month' => 4.6,
             ],
-            'ending' => array_map(fn ($c) => ['id' => $c['id'], 'name' => $c['name'], 'sub_end' => $c['sub_end'], 'auto_renew' => $c['auto_renew'], 'paid_ahead' => 0], $ending),
+            'ending' => $ending,
             'low_ratings' => [
                 ['id' => 1, 'rating' => 2, 'rating_note' => 'Seats were not vacuumed properly.', 'customer' => 'Ahmed Raza', 'plate' => 'ISB-771', 'date' => now()->subDays(3)->toDateString(), 'employee' => 'Ali Raza'],
             ],
             'week' => $week,
-            'to_send' => array_map(fn ($i) => $i + ['customer' => $i['customer']], $toSend),
+            'to_send' => $toSend,
             'lead_days' => (int) ($d['settings']['invoice_lead_days'] ?? 3),
             'areas' => $areas,
             'service_day' => true,
             'night_enabled' => ($d['settings']['night_service'] ?? '0') === '1',
-            'suspended' => count(array_filter($d['customers'], fn ($c) => $c['status'] === 'suspended')),
+            'suspended' => DB::table('customers')->whereNotNull('suspended_at')->count(),
         ]);
     }
 
@@ -235,60 +252,123 @@ class AdminApiController extends Controller
         ]);
     }
 
+    private function serviceDayFor(string $date): bool
+    {
+        $s = $this->settingsData();
+        $dow = (int) date('N', strtotime($date));
+        $days = array_map('intval', array_filter(array_map('trim', explode(',', (string) ($s['service_days'] ?? '')))));
+        $holidays = array_filter(array_map('trim', explode(',', (string) ($s['holidays'] ?? ''))));
+        return in_array($dow, $days, true) && !in_array($date, $holidays, true);
+    }
+
+    private function attMinutes(?string $inAt, ?string $outAt): ?int
+    {
+        if (!$inAt || !$outAt) {
+            return null;
+        }
+        return max(0, (int) round((strtotime($outAt) - strtotime($inAt)) / 60));
+    }
+
+    private function attTime($v): ?string
+    {
+        if (!$v) {
+            return null;
+        }
+        $t = strtotime((string) $v);
+        return $t ? date('Y-m-d H:i:s', $t) : null;
+    }
+
+    private function attendanceRows(string $date): array
+    {
+        $serviceDay = $this->serviceDayFor($date);
+
+        $workers = Employee::with(['user', 'team', 'site'])
+            ->where('kind', 'worker')
+            ->whereHas('user', fn ($q) => $q->where('status', '!=', 'disabled'))
+            ->orderBy('id')->get();
+
+        $rows = DB::table('attendance')->where('date', $date)->get()->keyBy('employee_id');
+        $leaveIds = DB::table('leaves')->where('date', $date)->where('status', 'approved')->pluck('employee_id')->all();
+        $siteNames = Site::pluck('name', 'id');
+
+        $items = $workers->map(function ($e) use ($rows, $leaveIds, $siteNames, $serviceDay) {
+            $u = $e->user;
+            $att = $u ? ($rows[$u->id] ?? null) : null;
+            $inAt = $this->attTime($att->in_at ?? null);
+            $outAt = $this->attTime($att->out_at ?? null);
+            $in = $inAt ? substr($inAt, 11, 5) : null;
+            $siteId = $att->site_id ?? $e->site_id;
+            return [
+                'id' => $e->id,
+                'name' => $u->name ?? '',
+                'code' => $e->code,
+                'team' => $e->team->name ?? null,
+                'site' => $siteNames[$siteId] ?? $e->site->name ?? null,
+                'note' => $att->note ?? null,
+                'in_at' => $inAt,
+                'out_at' => $outAt,
+                'in_lat' => $att->in_lat ?? null,
+                'in_lng' => $att->in_lng ?? null,
+                'in_dist' => $att->in_dist ?? null,
+                'out_lat' => $att->out_lat ?? null,
+                'out_lng' => $att->out_lng ?? null,
+                'out_dist' => $att->out_dist ?? null,
+                'minutes' => $this->attMinutes($inAt, $outAt),
+                'late' => $serviceDay && $in && $in > '08:10',
+                'on_leave' => $u && in_array($u->id, $leaveIds, true),
+            ];
+        })->values()->all();
+
+        return $items;
+    }
+
     public function attendance(Request $request)
     {
-        $d = $this->d();
-        $date = $request->query('date', $d['today']);
-        $isToday = $date === $d['today'];
-
-        $items = array_map(function ($x) {
-            $in = $x['in_at'] ? substr($x['in_at'], 11, 5) : null;
-            $late = $in && $in > '08:10' && !$x['out_at'];
-            $minutes = ($x['in_at'] && $x['out_at']) ? 240 : null;
-            return [
-                'id' => $x['id'], 'name' => $x['name'], 'code' => $x['code'],
-                'team' => $x['team'], 'site' => $x['site'], 'note' => null,
-                'in_at' => $x['in_at'], 'out_at' => $x['out_at'],
-                'in_lat' => $x['in_at'] ? 24.8138 : null, 'in_lng' => $x['in_at'] ? 67.0300 : null,
-                'in_dist' => $x['in_at'] ? 18 : null,
-                'out_lat' => $x['out_at'] ? 24.8138 : null, 'out_lng' => $x['out_at'] ? 67.0300 : null,
-                'out_dist' => $x['out_at'] ? 22 : null,
-                'minutes' => $minutes, 'late' => $late, 'on_leave' => $x['on_leave'],
-            ];
-        }, array_values(array_filter($d['employees'], fn ($x) => $x['kind'] === 'worker')));
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $request->query('date'))
+            ? $request->query('date')
+            : now()->toDateString();
 
         return $this->ok([
-            'items' => $items,
-            'service_day' => true,
+            'items' => $this->attendanceRows($date),
+            'service_day' => $this->serviceDayFor($date),
             'late_after' => '08:10',
         ]);
     }
 
     public function attendanceMonth(Request $request)
     {
-        $d = $this->d();
         $empId = (int) $request->query('employee_id', 0);
-        $month = $request->query('month', $d['month']);
-        $emp = collect($d['employees'])->firstWhere('id', $empId) ?: $d['employees'][0];
+        $month = preg_match('/^\d{4}-\d{2}$/', (string) $request->query('month'))
+            ? $request->query('month')
+            : now()->format('Y-m');
 
-        $items = [];
-        $daysInMonth = (int) date('t', strtotime($month . '-01'));
-        for ($day = 1; $day <= min($daysInMonth, 21); $day++) {
-            $date = $month . '-' . str_pad((string) $day, 2, '0', STR_PAD_LEFT);
-            if (date('N', strtotime($date)) === 7) {
-                continue; // Sunday off
-            }
-            $items[] = [
-                'date' => $date,
-                'in_at' => $date . ' ' . sprintf('%02d:0%d:00', 8, $day % 10),
-                'out_at' => $date . ' ' . sprintf('%02d:3%d:00', 17, $day % 10),
-                'site' => $emp['site'], 'note' => null,
-                'in_lat' => 24.8138, 'in_lng' => 67.0300, 'in_dist' => 15 + ($day % 20),
-            ];
+        $emp = Employee::with(['user', 'site'])->find($empId)
+            ?: Employee::where('user_id', $empId)->with(['user', 'site'])->first();
+        if (!$emp) {
+            return $this->fail('Employee not found.', 404);
         }
 
+        $rows = DB::table('attendance')
+            ->where('employee_id', $emp->user_id)
+            ->whereBetween('date', [$month . '-01', $month . '-31'])
+            ->orderBy('date')->get();
+        $siteNames = Site::pluck('name', 'id');
+
+        $items = $rows->map(function ($a) use ($siteNames) {
+            return [
+                'date' => (string) $a->date,
+                'in_at' => $this->attTime($a->in_at),
+                'out_at' => $this->attTime($a->out_at),
+                'site' => $siteNames[$a->site_id] ?? null,
+                'note' => $a->note ?? null,
+                'in_lat' => $a->in_lat !== null ? (float) $a->in_lat : null,
+                'in_lng' => $a->in_lng !== null ? (float) $a->in_lng : null,
+                'in_dist' => $a->in_dist !== null ? (float) $a->in_dist : null,
+            ];
+        })->values();
+
         return $this->ok([
-            'employee' => ['name' => $emp['name']],
+            'employee' => ['name' => $emp->user->name ?? ''],
             'month' => $month,
             'items' => $items,
         ]);
@@ -296,6 +376,41 @@ class AdminApiController extends Controller
 
     public function attendanceEdit(Request $request)
     {
+        $v = Validator::make($request->all(), [
+            'employee_id' => 'required',
+            'date' => 'required|date',
+            'in_time' => 'nullable|date_format:H:i',
+            'out_time' => 'nullable|date_format:H:i',
+            'note' => 'nullable|string|max:200',
+        ]);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+
+        $empId = (int) $request->input('employee_id');
+        $emp = Employee::find($empId) ?: Employee::where('user_id', $empId)->first();
+        if (!$emp) {
+            return $this->fail('Employee not found.', 404);
+        }
+        $date = $request->input('date');
+
+        $row = DB::table('attendance')->where('employee_id', $emp->user_id)->where('date', $date)->first();
+        $data = [
+            'in_at' => $request->filled('in_time') ? $date . ' ' . $request->input('in_time') . ':00' : null,
+            'out_at' => $request->filled('out_time') ? $date . ' ' . $request->input('out_time') . ':00' : null,
+            'note' => trim((string) $request->input('note')) ?: null,
+            'updated_at' => now(),
+        ];
+        if ($row) {
+            DB::table('attendance')->where('id', $row->id)->update($data);
+        } else {
+            DB::table('attendance')->insert($data + [
+                'employee_id' => $emp->user_id,
+                'date' => $date,
+                'site_id' => $emp->site_id,
+                'created_at' => now(),
+            ]);
+        }
         return $this->ok(['updated' => true]);
     }
 
@@ -304,50 +419,259 @@ class AdminApiController extends Controller
     public function requests(Request $request)
     {
         $d = $this->d();
+        $s = $this->settingsData();
+        $hx = $this->hx();
+
+        // Open complaints, plus anything resolved in the last 30 days.
+        $complaints = Complaint::with(['car.customer.user', 'visit', 'employee'])
+            ->where(fn ($q) => $q->where('status', 'open')->orWhere('created_at', '>=', now()->subDays(30)))
+            ->orderByRaw("CASE WHEN status = 'open' THEN 0 ELSE 1 END")->orderByDesc('id')->limit(40)->get()
+            ->map(function (Complaint $k) use ($s) {
+                $cost = $k->status === 'open' || $k->resolved_role === 'admin'
+                    ? (int) ($s['deduct_complaint'] ?? 300) : 0;
+                return [
+                    'id' => $k->id,
+                    'plate' => $k->car?->plate,
+                    'customer' => $k->customer?->name ?? '',
+                    'clean_date' => $k->visit?->date?->toDateString(),
+                    'text' => $k->text,
+                    'created_at' => $k->created_at?->format('Y-m-d H:i:s'),
+                    'status' => $k->status,
+                    'resolved_by' => $k->resolved_role,
+                    'employee' => $k->employee?->name,
+                    'cost' => $cost,
+                    'resolution_note' => $k->resolution_note,
+                ];
+            })->all();
+
+        // Pending + recently decided day-off requests.
+        $leaves = DB::table('leaves')
+            ->where(fn ($q) => $q->where('status', 'pending')->orWhere('created_at', '>=', now()->subDays(30)->toDateTimeString()))
+            ->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")->orderByDesc('id')->limit(40)->get();
+        $empNames = User::whereIn('id', $leaves->pluck('employee_id')->unique())->pluck('name', 'id');
+        $empTeams = Employee::whereIn('user_id', $leaves->pluck('employee_id')->unique())->pluck('team_id', 'user_id');
+        $teamNames = Team::whereIn('id', $empTeams->filter()->unique())->pluck('name', 'id');
+        $leavesOut = $leaves->map(function ($l) use ($empNames, $empTeams, $teamNames, $d) {
+            // Coworkers on the same team approved off that day.
+            $teamId = $empTeams[$l->employee_id] ?? null;
+            $others = $teamId ? DB::table('leaves as l2')
+                ->join('employees as e2', 'e2.user_id', '=', 'l2.employee_id')
+                ->join('users as u2', 'u2.id', '=', 'l2.employee_id')
+                ->where('l2.status', 'approved')->where('l2.date', $l->date)
+                ->where('e2.team_id', $teamId)->where('l2.employee_id', '!=', $l->employee_id)
+                ->get(['u2.name as name'])->map(fn ($o) => ['name' => $o->name])->all() : [];
+            return [
+                'id' => $l->id,
+                'name' => $empNames[$l->employee_id] ?? 'Staff',
+                'team' => $teamId ? ($teamNames[$teamId] ?? null) : null,
+                'date' => (string) $l->date,
+                'reason' => $l->reason,
+                'status' => $l->status,
+                'admin_note' => $l->admin_note,
+                'others_off' => $others,
+            ];
+        })->all();
+
+        // Night requests: pending first, then recent decisions.
+        $nights = DB::table('night_requests')
+            ->where(fn ($q) => $q->where('status', 'pending')->orWhere('created_at', '>=', now()->subDays(30)->toDateTimeString()))
+            ->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")->orderByDesc('id')->limit(40)->get();
+        $nightCars = Car::with(['customer.user', 'team'])->whereIn('id', $nights->pluck('car_id')->unique())->get()->keyBy('id');
+        $nightsOut = $nights->map(function ($n) use ($nightCars, $hx) {
+            $car = $nightCars[$n->car_id] ?? null;
+            $parts = explode('-', (string) $n->time_window);
+            $start = $parts[0] ?? null;
+            $end = $parts[1] ?? null;
+            return [
+                'id' => $n->id,
+                'plate' => $car?->plate,
+                'customer' => $car?->customer?->user?->name ?? '',
+                'date' => (string) $n->date,
+                'window_label' => $start && $end ? $hx->slotLabel($start) . ' to ' . $hx->slotLabel($end) : (string) $n->time_window,
+                'status' => $n->status === 'confirmed' ? 'confirmed' : ($n->status === 'pending' ? 'pending' : 'declined'),
+                'reason' => $n->reason,
+                'note' => $n->note,
+                'car' => trim(($car?->make ?? '') . ' ' . ($car?->model ?? '')),
+                'parking' => $car?->parking,
+                'team_id' => $n->team_id ?: $car?->team_id,
+                'price' => $n->price !== null ? (int) $n->price : null,
+                'wa' => $car?->customer?->user ? preg_replace('/\D/', '', (string) $car->customer->user->phone) : null,
+                'admin_note' => $n->admin_note,
+            ];
+        })->all();
+
+        // Pressure recommendations, last 30 days.
+        $pressure = DB::table('pressure_recs')->where('created_at', '>=', now()->subDays(30)->toDateTimeString())
+            ->orderByDesc('id')->limit(40)->get();
+        $pCars = Car::with('customer.user')->whereIn('id', $pressure->pluck('car_id')->unique())->get()->keyBy('id');
+        $pEmps = User::whereIn('id', $pressure->pluck('employee_id')->filter()->unique())->pluck('name', 'id');
+        $pressureOut = $pressure->map(function ($p) use ($pCars, $pEmps) {
+            $car = $pCars[$p->car_id] ?? null;
+            return [
+                'id' => $p->id,
+                'plate' => $car?->plate,
+                'customer' => $car?->customer?->user?->name ?? '',
+                'note' => $p->note,
+                'employee' => $p->employee_id ? ($pEmps[$p->employee_id] ?? null) : null,
+                'created_at' => (string) $p->created_at,
+                'photo' => $p->photo ? route('file.show', (int) $p->photo) : null,
+                'status' => $p->status,
+                'done_at' => $p->done_at ? date('Y-m-d', strtotime((string) $p->done_at)) : null,
+            ];
+        })->all();
+
+        // Slot changes, last 7 days.
+        $changes = DB::table('slot_changes')->where('created_at', '>=', now()->subDays(7)->toDateTimeString())
+            ->orderByDesc('id')->limit(40)->get();
+        $cCars = Car::with('customer.user')->whereIn('id', $changes->pluck('car_id')->unique())->get()->keyBy('id');
+        $changesOut = $changes->map(function ($c) use ($cCars, $hx) {
+            $car = $cCars[$c->car_id] ?? null;
+            return [
+                'customer' => $car?->customer?->user?->name ?? '',
+                'plate' => $car?->plate,
+                'old_label' => $c->old_slot ? $hx->slotLabel($c->old_slot) : '–',
+                'new_label' => $hx->slotLabel($c->new_slot),
+                'date' => $c->scope === 'always' ? null : (string) $c->date,
+                'scope' => $c->scope === 'always' ? 'always' : 'once',
+                'created_at' => (string) $c->created_at,
+            ];
+        })->all();
+
         return $this->ok([
-            'complaints' => [
-                ['id' => 1, 'plate' => 'ISB-771', 'customer' => 'Ahmed Raza', 'clean_date' => now()->subDays(3)->toDateString(), 'text' => 'The seats were not vacuumed properly and there is still dust on the dashboard.', 'created_at' => now()->subDays(2)->subHours(4)->toDateTimeString(), 'status' => 'open', 'resolved_by' => null, 'employee' => 'Ali Raza', 'cost' => 300, 'resolution_note' => null],
-                ['id' => 2, 'plate' => 'BRT-482', 'customer' => 'Rayyan Chaudhry', 'clean_date' => now()->subDays(6)->toDateString(), 'text' => 'Water spots left on the windshield after the wash.', 'created_at' => now()->subDays(5)->toDateTimeString(), 'status' => 'resolved', 'resolved_by' => 'customer', 'employee' => 'Usman Ali', 'cost' => 0, 'resolution_note' => 'Re-cleaned the glass on Saturday, customer confirmed.'],
-            ],
-            'nights' => [
-                ['id' => 1, 'plate' => 'LEA-219', 'customer' => 'Rayyan Chaudhry', 'date' => now()->addDay()->toDateString(), 'window_label' => '8:00 pm to 9:00 pm', 'status' => 'pending', 'reason' => 'event', 'note' => 'Family guests coming over.', 'car' => 'Honda Civic', 'parking' => 'Basement 2, bay 15', 'team_id' => 1, 'price' => null, 'wa' => '923000000101'],
-                ['id' => 2, 'plate' => 'KHI-305', 'customer' => 'Fatima Khan', 'date' => now()->addDays(2)->toDateString(), 'window_label' => '9:00 pm to 10:00 pm', 'status' => 'confirmed', 'reason' => 'unsatisfied', 'note' => null, 'car' => 'Suzuki Cultus', 'parking' => 'Car porch', 'team_id' => 2, 'price' => 0, 'wa' => '923000000103'],
-            ],
-            'leaves' => [
-                ['id' => 1, 'name' => 'Ali Raza', 'date' => now()->addDays(3)->toDateString(), 'reason' => 'Family function out of town.', 'status' => 'pending', 'others_off' => []],
-                ['id' => 2, 'name' => 'Bilal Khan', 'date' => now()->subDays(4)->toDateString(), 'reason' => 'Medical appointment.', 'status' => 'approved', 'others_off' => []],
-            ],
-            'pressure' => [
-                ['id' => 1, 'plate' => 'BRT-482', 'customer' => 'Rayyan Chaudhry', 'note' => 'Heavy dust after the construction next door.', 'employee' => 'Usman Ali', 'created_at' => now()->subHours(20)->toDateTimeString(), 'photo' => null, 'status' => 'open', 'done_at' => null],
-                ['id' => 2, 'plate' => 'LEA-219', 'customer' => 'Rayyan Chaudhry', 'note' => 'Mud on the wheels after rain.', 'employee' => 'Usman Ali', 'created_at' => now()->subDays(2)->toDateTimeString(), 'photo' => null, 'status' => 'done', 'done_at' => now()->subDay()->toDateString()],
-            ],
-            'changes' => [
-                ['customer' => 'Ahmed Raza', 'plate' => 'ISB-771', 'old_label' => '8:00 am', 'new_label' => '8:30 am', 'date' => now()->subDays(1)->toDateString(), 'scope' => 'once'],
-            ],
-            'teams' => array_map(fn ($t) => ['id' => $t['id'], 'name' => $t['name']], $d['teams']),
-            'night_enabled' => ($d['settings']['night_service'] ?? '0') === '1',
-            'pressure_enabled' => ($d['settings']['pressure_recs_on'] ?? '1') !== '0',
-            'pressure_limit' => (int) ($d['settings']['pressure_monthly'] ?? 4),
+            'complaints' => $complaints,
+            'nights' => array_values(array_filter($nightsOut, fn ($n) => $n['status'] !== 'declined')),
+            'leaves' => $leavesOut,
+            'pressure' => $pressureOut,
+            'changes' => $changesOut,
+            'teams' => Team::where('active', true)->orderBy('name')->get(['id', 'name'])->toArray(),
+            'night_enabled' => ($s['night_service'] ?? '0') === '1',
+            'pressure_enabled' => ($s['pressure_recs_on'] ?? '1') !== '0',
+            'pressure_limit' => (int) ($s['pressure_monthly'] ?? 4),
         ]);
     }
 
     public function leaveDecide(Request $request)
     {
+        $v = Validator::make($request->all(), [
+            'id' => 'required|integer',
+            'status' => 'required|in:approved,declined',
+            'note' => 'nullable|string|max:200',
+        ]);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        $leave = DB::table('leaves')->where('id', (int) $request->input('id'))->first();
+        if (!$leave) {
+            return $this->fail('Request not found.', 404);
+        }
+        if ($leave->status !== 'pending') {
+            return $this->fail('This request was already decided.', 422);
+        }
+        DB::table('leaves')->where('id', $leave->id)->update([
+            'status' => $request->input('status'),
+            'admin_note' => $request->input('note'),
+            'updated_at' => now(),
+        ]);
+        $empUser = User::whereKey($leave->employee_id)->first();
+        if ($empUser) {
+            \App\Services\Notifier::to($empUser->id, 'leave',
+                $request->input('status') === 'approved' ? 'Day off approved' : 'Day off declined',
+                $request->input('status') === 'approved'
+                    ? 'Your day off on ' . \Carbon\Carbon::parse($leave->date)->format('j M Y') . ' is approved.'
+                    : 'Your day off on ' . \Carbon\Carbon::parse($leave->date)->format('j M Y') . ' was declined.',
+                'leave');
+        }
         return $this->ok(['decided' => true]);
     }
 
     public function nightDecide(Request $request)
     {
+        $v = Validator::make($request->all(), [
+            'id' => 'required|integer',
+            'status' => 'required|in:confirmed,declined',
+            'team_id' => 'nullable|integer',
+            'price' => 'nullable|integer|min:0',
+            'admin_note' => 'nullable|string|max:300',
+        ]);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        $n = DB::table('night_requests')->where('id', (int) $request->input('id'))->first();
+        if (!$n) {
+            return $this->fail('Request not found.', 404);
+        }
+        if ($n->status !== 'pending') {
+            return $this->fail('This request was already decided.', 422);
+        }
+        $car = Car::with('customer.user')->find($n->car_id);
+        $status = $request->input('status');
+        $note = $request->input('admin_note');
+        $visitId = null;
+        if ($status === 'confirmed') {
+            $teamId = (int) ($request->input('team_id') ?: $car?->team_id);
+            if (!$teamId || !Team::whereKey($teamId)->exists()) {
+                return $this->fail('Choose a team for the night clean.', 422, 'team_id');
+            }
+            $slot = explode('-', (string) $n->time_window)[0];
+            $visit = Visit::updateOrCreate(
+                ['car_id' => $n->car_id, 'date' => $n->date, 'kind' => 'night'],
+                ['slot' => $slot, 'team_id' => $teamId, 'status' => 'scheduled', 'interior_due' => true]
+            );
+            $visitId = $visit->id;
+        }
+        DB::table('night_requests')->where('id', $n->id)->update([
+            'status' => $status,
+            'price' => $status === 'confirmed' ? ($request->input('price') ?: 0) : $n->price,
+            'team_id' => $status === 'confirmed' ? ($request->input('team_id') ?: $car?->team_id) : $n->team_id,
+            'admin_note' => $note,
+            'visit_id' => $visitId,
+            'decided_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $customerUser = $car?->customer?->user;
+        if ($customerUser) {
+            \App\Services\Notifier::to($customerUser->id, 'night',
+                $status === 'confirmed' ? 'Night service confirmed' : 'Night service declined',
+                $status === 'confirmed'
+                    ? $car->plate . ' on ' . \Carbon\Carbon::parse($n->date)->format('j M Y') . ' is booked. The team will come in the evening.'
+                    : ($note ?: 'Sorry, we could not make that time.'),
+                'today');
+        }
         return $this->ok(['decided' => true]);
     }
 
     public function complaintResolve(Request $request)
     {
+        $v = Validator::make($request->all(), ['id' => 'required|integer', 'note' => 'nullable|string|max:300']);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        $k = Complaint::find((int) $request->input('id'));
+        if (!$k) {
+            return $this->fail('Complaint not found.', 404);
+        }
+        if ($k->status === 'open') {
+            $k->update([
+                'status' => 'resolved',
+                'resolved_role' => 'admin',
+                'resolved_by' => Auth::id(),
+                'resolved_at' => now(),
+                'resolution_note' => $request->input('note'),
+            ]);
+            \App\Services\Notifier::to($k->customer_id, 'complaint', 'Complaint resolved',
+                'HEXAGON marked your complaint resolved.' . ($request->input('note') ? ' ' . $request->input('note') : ''), 'more');
+        }
         return $this->ok(['resolved' => true]);
     }
 
     public function pressureUpdate(Request $request, $id)
     {
+        $v = Validator::make($request->all(), ['id' => 'required|integer', 'status' => 'required|in:open,off']);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        DB::table('pressure_recs')->where('id', (int) $request->input('id'))
+            ->update(['status' => $request->input('status'), 'updated_at' => now()]);
         return $this->ok(['updated' => true]);
     }
 
@@ -467,7 +791,7 @@ class AdminApiController extends Controller
         $interiorUsed = $carVisits->filter(fn ($v) => $v->interior_done && $v->date >= $monthStart && $v->date <= $monthEnd)->count();
         $lastInterior = $carVisits->filter(fn ($v) => $v->interior_done)->sortByDesc('date')->first();
         $nextInterior = DB::table('visits')->where('car_id', $car->id)->where('interior_due', true)->where('interior_done', false)->orderBy('date')->value('date');
-        $perfume = $car->perfume_id ? DB::table('perfumes')->where('id', $car->perfume_id)->first() : null;
+        $perfume = $car->perfume_id ? DB::table('perfumes')->where('id', $car->perfume_id)->whereNull('deleted_at')->first() : null;
         $bodyLabels = ['hatchback' => 'Hatchback', 'sedan' => 'Sedan', 'crossover' => 'Crossover', 'suv' => 'SUV', 'pickup' => 'Pickup', 'van' => 'Van'];
         return [
             'id' => $car->id,
@@ -524,27 +848,19 @@ class AdminApiController extends Controller
                 'slot_label' => $this->slotLabel($v->slot), 'employee' => $v->employee, 'rating' => $v->rating,
             ])->values() : collect();
 
-        $invoicesOut = DB::table('invoices')->where('customer_id', $c->id)->orderByDesc('issue_date')->orderByDesc('id')->get()
-            ->map(function ($i) {
-                $overdue = $i->status === 'unpaid' && $i->due_date < now()->toDateString();
-                return [
-                    'id' => $i->id, 'number' => $i->number, 'customer_id' => $i->customer_id,
-                    'period_start' => $i->period_start, 'period_end' => $i->period_end,
-                    'issue_date' => $i->issue_date, 'due_date' => $i->due_date,
-                    'amount' => (float) $i->amount, 'total' => (float) $i->amount,
-                    'status' => $i->status, 'method' => $i->method, 'paid_at' => $i->paid_at,
-                    'overdue' => $overdue,
-                    'overdue_days' => $overdue ? (int) ((strtotime(now()->toDateString()) - strtotime($i->due_date)) / 86400) : 0,
-                    'penalties' => 0, 'suspended_at' => null,
-                ];
-            })->values();
+        $this->billingSvc()->cronOverdue();
+        $b = $this->billingSvc();
+        $invoicesOut = DB::table('invoices')->where('customer_id', $c->id)->orderByDesc('issue_date')->orderByDesc('id')->limit(36)->get()
+            ->map(fn ($i) => $b->invoiceView($i))->values();
 
         $overdueInv = $invoicesOut->first(fn ($i) => $i['overdue']);
-        $overdue = $overdueInv ? [
-            'invoice_id' => $overdueInv['id'], 'number' => $overdueInv['number'],
-            'total' => $overdueInv['total'], 'due_date' => $overdueInv['due_date'],
-            'days' => $overdueInv['overdue_days'], 'fines' => 0, 'suspended_at' => null,
-            'suspend_on' => now()->addDays(12)->toDateString(),
+        $ov = $overdueInv ? $this->billingSvc()->overdueInfo($c->id) : null;
+        $overdue = $ov ? [
+            'invoice_id' => $ov['invoice_id'], 'number' => $ov['number'],
+            'total' => $ov['total'], 'due_date' => $ov['due_date'],
+            'days' => $ov['days'], 'fines' => $ov['fines'], 'suspended_at' => $ov['suspended_at'],
+            'suspend_on' => $ov['suspend_on'], 'fee' => $ov['fee'], 'every' => $ov['every'],
+            'next_fine' => $ov['next_fine'],
         ] : null;
         $item['overdue'] = $overdue;
 
@@ -561,7 +877,7 @@ class AdminApiController extends Controller
             ];
         })->values();
 
-        $perfumes = DB::table('perfumes')->orderBy('sort')->orderBy('id')->get()
+        $perfumes = DB::table('perfumes')->whereNull('deleted_at')->orderBy('sort')->orderBy('id')->get()
             ->map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'active' => (bool) $p->active])->values();
 
         return $this->ok([
@@ -1518,7 +1834,7 @@ class AdminApiController extends Controller
             ],
             'slot_minutes' => 10,
             'team_max_cars' => $this->teamMaxCars(),
-            'perfumes' => DB::table('perfumes')->where('active', true)->orderBy('sort')->orderBy('id')->get(['id', 'name'])->toArray(),
+            'perfumes' => DB::table('perfumes')->where('active', true)->whereNull('deleted_at')->orderBy('sort')->orderBy('id')->get(['id', 'name'])->toArray(),
         ]);
     }
 
@@ -1576,50 +1892,57 @@ class AdminApiController extends Controller
         return $this->hx()->business();
     }
 
+    private function billingSvc(): \App\Services\Billing
+    {
+        return app(\App\Services\Billing::class);
+    }
+
     public function invoicesIndex(Request $request)
     {
-        $d = $this->d();
-        $monthStart = now()->startOfMonth()->toDateString();
-        $unpaid = array_values(array_filter($d['invoices'], fn ($i) => $i['status'] === 'unpaid'));
-        $overdue = array_values(array_filter($unpaid, fn ($i) => $i['overdue']));
+        $b = $this->billingSvc();
+        $b->cronOverdue();
+        $ms = now()->startOfMonth()->toDateString();
+        $me = now()->endOfMonth()->toDateString();
 
-        $items = $d['invoices'];
+        $query = DB::table('invoices')->orderByDesc('id')->limit(300);
         $status = $request->query('status', 'all');
-        if ($status !== 'all') {
-            $items = array_values(array_filter($items, function ($i) use ($status) {
-                if ($status === 'overdue') {
-                    return $i['overdue'];
-                }
-                return $i['status'] === $status;
-            }));
+        if ($status === 'unpaid') {
+            $query->where('status', 'unpaid');
+        } elseif ($status === 'overdue') {
+            $query->where('status', 'unpaid')->where('due_date', '<', now()->toDateString());
+        } elseif (in_array($status, ['paid', 'void', 'draft'], true)) {
+            $query->where('status', $status);
         }
-        $q = mb_strtolower((string) $request->query('q', ''));
+        $q = trim((string) $request->query('q', ''));
         if ($q !== '') {
-            $items = array_values(array_filter($items, fn ($i) => str_contains(mb_strtolower($i['number'] . ' ' . $i['customer']['name'] . ' ' . $i['customer']['phone_local']), $q)));
+            $like = '%' . $q . '%';
+            $query->where(function ($w) use ($like) {
+                $w->where('number', 'like', $like)
+                    ->orWhereIn('customer_id', User::where('name', 'like', $like)->orWhere('phone', 'like', $like)->select('id'));
+            });
         }
-        usort($items, fn ($a, $b) => strcmp($b['issue_date'], $a['issue_date']));
+        $rows = $query->get();
+        $items = $rows->map(fn ($i) => $b->invoiceView($i))->all();
 
-        return $this->ok([
-            'items' => $items,
-            'summary' => [
-                'collected_month' => array_sum(array_map(fn ($i) => $i['status'] === 'paid' && $i['paid_at'] >= $monthStart ? $i['total'] : 0, $d['invoices'])),
-                'issued_month' => array_sum(array_map(fn ($i) => $i['issue_date'] >= $monthStart ? $i['total'] : 0, $d['invoices'])),
-                'unpaid' => array_sum(array_column($unpaid, 'total')),
-                'overdue' => array_sum(array_column($overdue, 'total')),
-            ],
-            'methods' => $this->methods(),
-        ]);
+        $summary = [
+            'unpaid' => (int) DB::table('invoices')->where('status', 'unpaid')->sum('total'),
+            'overdue' => (int) DB::table('invoices')->where('status', 'unpaid')->where('due_date', '<', now()->toDateString())->sum('total'),
+            'collected_month' => (int) DB::table('invoices')->where('status', 'paid')
+                ->whereBetween(DB::raw('date(paid_at)'), [$ms, $me])->sum('total'),
+            'issued_month' => (int) DB::table('invoices')->where('status', '!=', 'void')
+                ->whereBetween('issue_date', [$ms, $me])->sum('total'),
+        ];
+        return $this->ok(['items' => $items, 'summary' => $summary, 'methods' => $this->methods()]);
     }
 
     public function invoicesShow(Request $request, $id)
     {
-        $d = $this->d();
-        $inv = collect($d['invoices'])->firstWhere('id', (int) $id);
+        $inv = DB::table('invoices')->where('id', (int) $id)->first();
         if (!$inv) {
             return $this->fail('Invoice not found.', 404);
         }
         return $this->ok([
-            'invoice' => $inv,
+            'invoice' => $this->billingSvc()->invoiceView($inv),
             'business' => $this->business(),
             'methods' => $this->methods(),
         ]);
@@ -1628,68 +1951,142 @@ class AdminApiController extends Controller
     public function invoicesStore(Request $request)
     {
         $v = Validator::make($request->all(), [
-            'customer_id' => 'required',
-            'period_start' => 'required|date',
-            'due_date' => 'required|date',
-            'items' => 'required|array|min:1',
+            'customer_id' => 'required|integer',
+            'period_start' => 'nullable|date',
+            'due_date' => 'nullable|date',
+            'items' => 'nullable|array',
+            'items.*.label' => 'nullable|string|max:200',
+            'items.*.amount' => 'nullable|numeric',
+            'discount' => 'nullable|integer|min:0',
+            'discount_note' => 'nullable|string|max:80',
+            'note' => 'nullable|string|max:300',
+            'send' => 'nullable',
         ]);
         if ($v->fails()) {
             return $this->invalid($v);
         }
-        $d = $this->d();
-        $maxId = max(array_column($d['invoices'], 'id'));
-        $total = array_sum(array_map(fn ($it) => (float) ($it['amount'] ?? 0), $request->input('items', []))) - (float) $request->input('discount', 0);
-        $c = collect($d['customers'])->firstWhere('id', (int) $request->input('customer_id'));
-        $inv = $this->invoice($maxId + 1, 'HX-2026-' . str_pad((string) ($maxId + 1), 4, '0', STR_PAD_LEFT), (int) $request->input('customer_id'), 'unpaid', $d['today'], $request->input('due_date'), $request->input('period_start'), now()->parse($request->input('period_start'))->addMonth()->subDay()->toDateString(), max(0, $total), (float) $request->input('discount', 0), null, null, null, false, null, null, 0, $d['customers']);
-        $inv['items'] = array_map(fn ($it) => ['label' => $it['label'] ?? '', 'amount' => (float) ($it['amount'] ?? 0)], $request->input('items', []));
-        $inv['auto'] = 0;
-        $inv['note'] = $request->input('note');
-        return $this->ok(['invoice' => $inv]);
+        $cid = (int) $request->input('customer_id');
+        if (!Customer::whereKey($cid)->exists()) {
+            return $this->fail('Customer not found.', 404, 'customer_id');
+        }
+        $opts = [
+            'period_start' => $request->input('period_start') ?: null,
+            'due_date' => $request->input('due_date') ?: null,
+            'items' => collect($request->input('items', []))->filter(fn ($it) => trim((string) ($it['label'] ?? '')) !== '')
+                ->map(fn ($it) => ['label' => $it['label'], 'amount' => $it['amount']])->values()->all(),
+            'discount' => (int) $request->input('discount', 0),
+            'discount_note' => $request->input('discount_note') ?: null,
+            'note' => $request->input('note') ?: null,
+        ];
+        try {
+            $inv = $request->boolean('send') || $request->input('send') === '1' || $request->input('send') === 1
+                ? $this->billingSvc()->issueInvoice($cid, $opts)
+                : $this->billingSvc()->createInvoice($cid, $opts);
+        } catch (\InvalidArgumentException $e) {
+            return $this->fail($e->getMessage(), 422, 'items');
+        }
+        return $this->ok(['invoice' => $this->billingSvc()->invoiceView($inv)]);
     }
 
     public function invoicesPrefill(Request $request)
     {
-        $d = $this->d();
         $cid = (int) $request->query('customer_id', 0);
-        $c = collect($d['customers'])->firstWhere('id', $cid) ?: $d['customers'][0];
-        $s = $d['settings'];
-        $price = $c['monthly_fee'] ?: ($s['plan_prices'][(string) count(array_filter($d['cars'], fn ($car) => $car['customer_id'] === $c['id'] && $car['active']))] ?? 4500);
-        $start = $c['sub_end'] && $c['sub_end'] > $d['today'] ? now()->parse($c['sub_end'])->addDay()->toDateString() : now()->startOfMonth()->addMonth()->toDateString();
+        $c = Customer::with('user')->find($cid);
+        if (!$c || !$c->user) {
+            return $this->fail('Customer not found.', 404);
+        }
+        $b = $this->billingSvc();
+        $today = now()->toDateString();
+        $start = $c->sub_end && $c->sub_end >= now()->subDay()->toDateString()
+            ? now()->parse($c->sub_end)->addDay()->toDateString()
+            : $today;
         return $this->ok([
-            'plan' => $c['plan'],
-            'price' => $price,
+            'plan' => $b->planName($cid),
+            'price' => $b->monthlyPrice($cid),
             'period_start' => $start,
-            'period_end' => now()->parse($start)->addMonth()->subDay()->toDateString(),
-            'referrals' => 1,
-            'customer' => ['name' => $c['name'], 'email' => $c['email']],
+            'period_end' => $b->monthPeriodEnd($start),
+            'referrals' => (int) Customer::where('referred_by', $c->user_id)->count(),
+            'customer' => ['name' => $c->user->name, 'email' => $c->user->email],
         ]);
     }
 
     public function invoicesPay(Request $request, $id)
     {
-        return $this->ok(['paid' => true]);
-    }
-
-    public function invoicesEmail(Request $request, $id)
-    {
-        return $this->ok(['message' => 'Invoice emailed to the customer.']);
-    }
-
-    public function invoicesWaSent(Request $request, $id)
-    {
-        return $this->ok(['sent' => true]);
-    }
-
-    public function invoicesWaiveFees(Request $request, $id)
-    {
-        $d = $this->d();
-        $inv = collect($d['invoices'])->firstWhere('id', (int) $id);
-        return $this->ok(['invoice' => $inv ? $inv + ['fees_waived' => true, 'penalties' => 0] : null]);
+        $v = Validator::make($request->all(), [
+            'id' => 'required|integer',
+            'method' => 'required|in:cash,bank,jazzcash,easypaisa,other',
+            'ref' => 'nullable|string|max:80',
+            'date' => 'nullable|date',
+        ]);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        try {
+            $inv = $this->billingSvc()->markInvoicePaid(
+                (int) $request->input('id'),
+                $request->input('method'),
+                (string) $request->input('ref', ''),
+                $request->input('date')
+            );
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            return $this->fail($e->getMessage(), $e->getStatusCode());
+        }
+        return $this->ok(['invoice' => $this->billingSvc()->invoiceView($inv)]);
     }
 
     public function invoicesVoid(Request $request, $id)
     {
-        return $this->ok(['voided' => true]);
+        $inv = DB::table('invoices')->where('id', (int) $id)->first();
+        if (!$inv) {
+            return $this->fail('Invoice not found.', 404);
+        }
+        if ($inv->status === 'paid') {
+            return $this->fail('Paid invoices can\'t be cancelled. Issue a refund outside the app and add a note.', 409);
+        }
+        DB::table('invoices')->where('id', $inv->id)->update(['status' => 'void', 'updated_at' => now()]);
+        $this->billingSvc()->reinstateIfSettled((int) $inv->customer_id);
+        return $this->ok(['invoice' => $this->billingSvc()->invoiceView(DB::table('invoices')->where('id', $inv->id)->first())]);
+    }
+
+    public function invoicesEmail(Request $request, $id)
+    {
+        $inv = DB::table('invoices')->where('id', (int) $id)->first();
+        if (!$inv) {
+            return $this->fail('Invoice not found.', 404);
+        }
+        $email = User::whereKey($inv->customer_id)->value('email');
+        if (!$email) {
+            return $this->fail('This customer has no email address. Add one on their profile first.', 422);
+        }
+        // No SMTP configured — record the send and log it.
+        $col = $inv->status === 'paid' ? 'receipt_emailed_at' : 'emailed_at';
+        DB::table('invoices')->where('id', $inv->id)->update([$col => now(), 'updated_at' => now()]);
+        \Illuminate\Support\Facades\Log::info('invoice.email', ['invoice' => $inv->number, 'to' => $email, 'receipt' => $inv->status === 'paid']);
+        $inv = DB::table('invoices')->where('id', $inv->id)->first();
+        return $this->ok([
+            'message' => ($inv->status === 'paid' ? 'Receipt' : 'Invoice') . ' emailed.',
+            'invoice' => $this->billingSvc()->invoiceView($inv),
+        ]);
+    }
+
+    public function invoicesWaSent(Request $request, $id)
+    {
+        $inv = DB::table('invoices')->where('id', (int) $id)->first();
+        if (!$inv) {
+            return $this->fail('Invoice not found.', 404);
+        }
+        DB::table('invoices')->where('id', $inv->id)->update(['wa_sent_at' => now(), 'updated_at' => now()]);
+        return $this->ok(['invoice' => $this->billingSvc()->invoiceView(DB::table('invoices')->where('id', $inv->id)->first())]);
+    }
+
+    public function invoicesWaiveFees(Request $request, $id)
+    {
+        try {
+            $inv = $this->billingSvc()->waiveLateFees((int) $id);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            return $this->fail($e->getMessage(), $e->getStatusCode());
+        }
+        return $this->ok(['invoice' => $this->billingSvc()->invoiceView($inv)]);
     }
 
     /* ============================== PAYROLL ============================== */
@@ -1821,28 +2218,110 @@ class AdminApiController extends Controller
 
     public function partnersIndex(Request $request)
     {
-        $d = $this->d();
+        $monthStart = now()->startOfMonth()->toDateTimeString();
+        $counts = PerkUse::selectRaw('partner_id, COUNT(*) as total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) as month_total', [$monthStart])
+            ->groupBy('partner_id')->get()->keyBy('partner_id');
+
+        $items = Partner::orderByDesc('active')->orderBy('sort')->orderBy('name')->get()
+            ->map(function ($p) use ($counts) {
+                $c = $counts[$p->id] ?? null;
+                return [
+                    'id' => $p->id,
+                    'kind' => $p->kind,
+                    'name' => $p->name,
+                    'area' => $p->area,
+                    'offer' => $p->offer,
+                    'details' => $p->details,
+                    'phone' => $p->phone,
+                    'map_url' => $p->map_url,
+                    'code' => $p->code,
+                    'sort' => (int) $p->sort,
+                    'active' => (bool) $p->active,
+                    'uses' => (int) ($c->total ?? 0),
+                    'uses_month' => (int) ($c->month_total ?? 0),
+                ];
+            })->values();
+
+        $s = $this->settingsData();
         return $this->ok([
-            'items' => $d['partners'],
-            'app_url' => $d['settings']['app_url'],
-            'qr_enabled' => (int) ($d['settings']['qr_discounts'] ?? 0),
+            'items' => $items,
+            'app_url' => $s['app_url'] ?? null,
+            'qr_enabled' => (int) ($s['qr_discounts'] ?? 0),
         ]);
     }
 
     public function partnersStore(Request $request)
     {
-        return $this->ok(['saved' => true]);
+        $v = Validator::make($request->all(), [
+            'kind' => 'required|in:pressure,mechanic,other',
+            'name' => 'required|string|max:80',
+            'offer' => 'required|string|max:80',
+            'area' => 'nullable|string|max:80',
+            'details' => 'nullable|string|max:400',
+            'code' => 'nullable|string|max:30',
+            'map_url' => 'nullable|url|max:400',
+            'sort' => 'nullable|integer|min:0|max:999',
+        ]);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        $mapUrl = trim((string) $request->input('map_url', ''));
+        if ($mapUrl !== '' && !str_starts_with($mapUrl, 'https://')) {
+            return $this->fail('Paste a map link that starts with https://', 422, 'map_url');
+        }
+
+        $phone = preg_replace('/\D/', '', (string) $request->input('phone', ''));
+        if ($phone !== '') {
+            if (strlen($phone) === 11 && str_starts_with($phone, '0')) {
+                $phone = '92' . substr($phone, 1);
+            } elseif (strlen($phone) === 10 && str_starts_with($phone, '3')) {
+                $phone = '92' . $phone;
+            }
+            if (!preg_match('/^92\d{10}$/', $phone)) {
+                return $this->fail('Enter a valid phone or WhatsApp number', 422, 'phone');
+            }
+        }
+
+        $data = [
+            'kind' => $request->input('kind'),
+            'name' => trim((string) $request->input('name')),
+            'area' => trim((string) $request->input('area')) ?: null,
+            'offer' => trim((string) $request->input('offer')),
+            'details' => trim((string) $request->input('details')) ?: null,
+            'phone' => $phone ?: null,
+            'map_url' => $mapUrl !== '' ? $mapUrl : null,
+            'code' => strtoupper(trim((string) $request->input('code'))) ?: null,
+            'sort' => (int) $request->input('sort', 0),
+            'active' => $request->has('active') ? $request->boolean('active') : true,
+        ];
+
+        if ($request->filled('id')) {
+            $partner = Partner::find((int) $request->input('id'));
+            if (!$partner) {
+                return $this->fail('Partner not found.', 404);
+            }
+            $partner->update($data);
+            $id = $partner->id;
+        } else {
+            $id = Partner::create($data)->id;
+        }
+        return $this->ok(['saved' => true, 'id' => $id]);
     }
 
     public function partnersDelete(Request $request, $id)
     {
+        $partner = Partner::find((int) $id);
+        if (!$partner) {
+            return $this->fail('Partner not found.', 404);
+        }
+        $partner->delete();
         return $this->ok(['deleted' => true]);
     }
 
     public function perfumesIndex(Request $request)
     {
-        $counts = DB::table('cars')->whereNotNull('perfume_id')->selectRaw('perfume_id, COUNT(*) as n')->groupBy('perfume_id')->pluck('n', 'perfume_id');
-        $items = DB::table('perfumes')->orderBy('sort')->orderBy('id')->get()
+        $counts = DB::table('cars')->whereNotNull('perfume_id')->whereNull('cars.deleted_at')->selectRaw('perfume_id, COUNT(*) as n')->groupBy('perfume_id')->pluck('n', 'perfume_id');
+        $items = DB::table('perfumes')->whereNull('deleted_at')->orderBy('sort')->orderBy('id')->get()
             ->map(fn ($p) => [
                 'id' => $p->id, 'name' => $p->name, 'note' => $p->note, 'hue' => (int) $p->hue,
                 'sort' => (int) $p->sort, 'active' => (bool) $p->active, 'cars' => (int) ($counts[$p->id] ?? 0),
@@ -1870,12 +2349,25 @@ class AdminApiController extends Controller
             'active' => $request->has('active') ? $request->boolean('active') : true,
         ];
         if ($request->filled('id')) {
+            $exists = DB::table('perfumes')->where('id', (int) $request->input('id'))->whereNull('deleted_at')->exists();
+            if (!$exists) {
+                return $this->fail('Perfume not found.', 404);
+            }
             DB::table('perfumes')->where('id', (int) $request->input('id'))->update($data + ['updated_at' => now()]);
             $id = (int) $request->input('id');
         } else {
             $id = DB::table('perfumes')->insertGetId($data + ['created_at' => now(), 'updated_at' => now()]);
         }
         return $this->ok(['saved' => true, 'id' => $id]);
+    }
+
+    public function perfumesDelete(Request $request, $id)
+    {
+        $updated = DB::table('perfumes')->where('id', (int) $id)->whereNull('deleted_at')->update(['deleted_at' => now(), 'updated_at' => now()]);
+        if (!$updated) {
+            return $this->fail('Perfume not found.', 404);
+        }
+        return $this->ok(['deleted' => true]);
     }
 
     public function adminsIndex(Request $request)

@@ -101,6 +101,7 @@ class Payroll
         $breakdown = [
             'lines' => $lines, 'earn' => $earn, 'deductions' => $deductions,
             'advances' => $advancesTotal, 'computed' => $computed, 'override' => null,
+            'counts' => ['complaints' => $complaints, 'offs' => $offs, 'lates' => $lates, 'cars' => $washes, 'reviews' => $ratingCount],
         ];
 
         // Payslip overlay: admin adjustments and a final-salary override persist here.
