@@ -244,6 +244,7 @@
     'a.partner_save': 'admin.data.partners.store',
     'a.perfumes': 'admin.data.perfumes.index',
     'a.perfume_save': 'admin.data.perfumes.store',
+    'a.perfume_delete': 'admin.data.perfumes.delete',
     'a.admins': 'admin.data.admins.index',
     'a.admin_save': 'admin.data.admins.store',
     'a.audit': 'admin.data.audit',

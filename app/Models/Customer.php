@@ -22,6 +22,9 @@ class Customer extends Model
         'monthly_fee',
         'notes',
         'referred_by',
+        'suspended_at',
+        'reminded_for',
+        'paused_site',
     ];
 
     protected $casts = [

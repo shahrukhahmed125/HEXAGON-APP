@@ -30,7 +30,7 @@
       }
       html += '</div></section>';
       html += '<section class="panel"><div class="panel__head"><h3 class="panel__title">Perfumes</h3><button type="button" class="btn btn--sm" data-perfume-new>' + ic('plus', 'ic--s') + 'Add perfume</button></div><div class="panel__body"><div class="list">' + (perfumes.length ? perfumes.map(function (p) {
-        return '<div class="list-row"' + (+p.active ? '' : ' style="opacity:.5"') + '><span class="list-row__icon" style="background:radial-gradient(circle at 30% 30%, hsl(' + (+p.hue) + ' 90% 82%), hsl(' + (+p.hue) + ' 60% 48%))"></span><span class="list-row__body"><span class="list-row__title" style="display:block">' + e(p.name) + (+p.active ? '' : ' (hidden)') + '</span><span class="list-row__meta">' + e(p.note || '') + ' &middot; ' + HX.plural(+p.cars, 'car') + '</span></span><button type="button" class="btn btn--sm btn--ghost" data-perfume-edit="' + p.id + '">Edit</button></div>';
+        return '<div class="list-row"' + (+p.active ? '' : ' style="opacity:.5"') + '><span class="list-row__icon" style="background:radial-gradient(circle at 30% 30%, hsl(' + (+p.hue) + ' 90% 82%), hsl(' + (+p.hue) + ' 60% 48%))"></span><span class="list-row__body"><span class="list-row__title" style="display:block">' + e(p.name) + (+p.active ? '' : ' (hidden)') + '</span><span class="list-row__meta">' + e(p.note || '') + ' &middot; ' + HX.plural(+p.cars, 'car') + '</span></span><button type="button" class="btn btn--sm btn--ghost" data-perfume-edit="' + p.id + '">Edit</button> <button type="button" class="icon-btn icon-btn--bare" data-perfume-rm="' + p.id + '" aria-label="Delete ' + e(p.name) + '">' + ic('trash', 'ic--s') + '</button></div>';
       }).join('') : '<p class="t-muted">No perfumes yet.</p>') + '</div></div></section></div>';
       $view.html(html);
       $view.find('[data-partner-new]').on('click', function () { partnerForm(null); });
@@ -57,6 +57,18 @@
       });
       $view.find('[data-perfume-new]').on('click', function () { perfumeForm(null); });
       $view.find('[data-perfume-edit]').on('click', function () { var id = +$(this).data('perfume-edit'); perfumeForm(perfumes.filter(function (p) { return +p.id === id; })[0]); });
+      $view.find('[data-perfume-rm]').on('click', function () {
+        var id = +$(this).data('perfume-rm');
+        var p = perfumes.filter(function (x) { return +x.id === id; })[0] || {};
+        HX.confirm({
+          title: 'Delete ' + (p.name || 'this perfume') + '?',
+          text: 'Customers will no longer see or be able to choose this perfume. Cars already using it simply show no perfume.',
+          ok: 'Delete perfume',
+          danger: true
+        }).then(function (yes) {
+          if (yes) { HX.post('a.perfume_delete', { id: id }).then(function () { HX.toast('Perfume deleted', { type: 'go' }); HX.router.render(); }); }
+        });
+      });
     }, A.fail($view, function () { A.routes.catalog(arg, $view); }));
   };
 
@@ -98,6 +110,27 @@
       save: isNew ? 'Add partner' : 'Save partner',
       action: 'a.partner_save',
       extra: isNew ? {} : { id: p.id },
+      extraFoot: isNew ? '' : '<button type="button" class="btn btn--danger" data-partner-del>' + ic('trash', 'ic--s') + 'Delete partner</button>',
+      ready: function ($form, sh) {
+        if (!isNew) {
+          sh.$el.on('click', '[data-partner-del]', function () {
+            HX.confirm({
+              title: 'Delete ' + p.name + '?',
+              text: 'Customers will no longer see this offer. Pass history is kept, and you can add the partner again later.',
+              ok: 'Delete partner',
+              danger: true
+            }).then(function (yes) {
+              if (yes) {
+                HX.post('a.partner_delete', { id: p.id }).then(function () {
+                  sh.close();
+                  HX.toast(p.name + ' deleted', { type: 'go' });
+                  HX.router.render();
+                });
+              }
+            });
+          });
+        }
+      },
       done: function () { HX.toast('Saved', { type: 'go' }); HX.router.render(); }
     });
   }
@@ -114,10 +147,29 @@
       save: isNew ? 'Add perfume' : 'Save perfume',
       action: 'a.perfume_save',
       extra: isNew ? {} : { id: p.id },
-      ready: function ($form) {
+      extraFoot: isNew ? '' : '<button type="button" class="btn btn--danger" data-perfume-del>' + ic('trash', 'ic--s') + 'Delete perfume</button>',
+      ready: function ($form, sh) {
         $form.find('[name="hue"]').on('input', function () {
           $form.find('[data-hue-dot]').css('background', 'radial-gradient(circle at 30% 30%, hsl(' + this.value + ' 90% 82%), hsl(' + this.value + ' 60% 48%))');
         });
+        if (!isNew) {
+          sh.$el.on('click', '[data-perfume-del]', function () {
+            HX.confirm({
+              title: 'Delete ' + p.name + '?',
+              text: 'Customers will no longer see or be able to choose this perfume. Cars already using it simply show no perfume.',
+              ok: 'Delete perfume',
+              danger: true
+            }).then(function (yes) {
+              if (yes) {
+                HX.post('a.perfume_delete', { id: p.id }).then(function () {
+                  sh.close();
+                  HX.toast(p.name + ' deleted', { type: 'go' });
+                  HX.router.render();
+                });
+              }
+            });
+          });
+        }
       },
       done: function () { HX.toast('Saved', { type: 'go' }); HX.router.render(); }
     });

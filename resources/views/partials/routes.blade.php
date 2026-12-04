@@ -74,6 +74,7 @@ window.LARAVEL_ROUTES = {
     'admin.data.partners.store': '{{ route("admin.data.partners.store") }}',
     'admin.data.perfumes.index': '{{ route("admin.data.perfumes.index") }}',
     'admin.data.perfumes.store': '{{ route("admin.data.perfumes.store") }}',
+    'admin.data.perfumes.delete': '{{ url("admin/data/perfumes") }}/:id/delete',
     'admin.data.admins.index': '{{ route("admin.data.admins.index") }}',
     'admin.data.admins.store': '{{ route("admin.data.admins.store") }}',
     'admin.data.audit': '{{ route("admin.data.audit") }}',

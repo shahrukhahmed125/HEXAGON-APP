@@ -3,12 +3,20 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Car;
+use App\Models\Complaint;
 use App\Models\Employee;
 use App\Models\Payslip;
+use App\Models\Site;
+use App\Models\Team;
+use App\Models\User;
+use App\Models\Visit;
 use App\Services\HxDemo;
 use App\Services\Payroll;
+use App\Services\Visits;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 class EmployeeApiController extends Controller
@@ -50,7 +58,71 @@ class EmployeeApiController extends Controller
             $emp = collect($d['employees'])->firstWhere('kind', 'supervisor')
                 ?: collect($d['employees'])->firstWhere('kind', 'worker');
         }
+        $real = $this->realEmp($user);
+        if ($real) {
+            $emp = $real;
+        }
         return ['user' => $user, 'd' => $d, 'emp' => $emp];
+    }
+
+    private function fileUrl($id): ?string
+    {
+        return $id ? route('file.show', (int) $id) : null;
+    }
+
+    /** Real employee profile shaped like a demo employee row, or null when the user has no staff record. */
+    private function realEmp(User $user): ?array
+    {
+        $e = Employee::where('user_id', $user->id)->first();
+        if (!$e) {
+            return null;
+        }
+        $team = $e->team_id ? Team::find($e->team_id) : null;
+        $site = $e->site_id ? Site::find($e->site_id) : null;
+        return [
+            'id' => $user->id,
+            'user_id' => $user->id,
+            'employee_id' => $e->id,
+            'name' => $user->name,
+            'code' => $e->code,
+            'kind' => $e->kind,
+            'team_id' => $e->team_id,
+            'team' => $team?->name,
+            'site_id' => $e->site_id,
+            'site' => $site?->name,
+            'phone' => $user->phone,
+            'phone_local' => $this->phoneLocal($user->phone),
+            'email' => $user->email,
+            'status' => $user->status,
+            'has_password' => true,
+            'police_status' => $e->police_status,
+            'police_ref' => $e->police_ref,
+            'police_date' => $e->police_date?->toDateString(),
+            'police_doc_url' => $this->fileUrl($e->police_doc),
+            'photo' => $e->photo,
+            'photo_url' => $this->fileUrl($e->photo),
+            'in_at' => null,
+            'out_at' => null,
+            'on_leave' => false,
+            'job_title' => $e->job_title,
+            'salary' => (float) $e->salary,
+            'cnic' => $e->cnic,
+            'dob' => $e->dob?->toDateString(),
+            'address' => $e->address,
+            'emergency_name' => $e->emergency_name,
+            'emergency_phone' => $e->emergency_phone,
+            'emergency_phone_local' => $this->phoneLocal((string) $e->emergency_phone),
+            'join_date' => $e->join_date?->toDateString(),
+            'rating' => null,
+            'rating_avg' => null,
+            'rating_count' => 0,
+            'real' => true,
+        ];
+    }
+
+    private function isRealEmp(array $emp): bool
+    {
+        return !empty($emp['real']);
     }
 
     private function serviceDay(string $date, array $d): bool
@@ -174,10 +246,65 @@ class EmployeeApiController extends Controller
     }
 
     /** Deterministic attendance record for an employee on a date. */
+    /** Real attendance rows for the employee's user account, keyed by date. Memoized per request. */
+    private array $realAttCache = [];
+    private array $siteNames = [];
+
+    /**
+     * Returns the real attendance row for a date, false when the employee has a
+     * real account but no row that day, or null when there is no real account
+     * (caller falls back to demo data).
+     */
+    private function realAttRow(array $emp, string $date)
+    {
+        $key = $emp['phone_local'] ?? (string) ($emp['id'] ?? '?');
+        $reqKey = spl_object_id(request());
+        if (!isset($this->realAttCache[$reqKey][$key])) {
+            $user = User::where('phone', $emp['phone_local'] ?? '')->first();
+            $this->realAttCache[$reqKey][$key] = $user
+                ? ['user_id' => $user->id, 'rows' => DB::table('attendance')->where('employee_id', $user->id)->get()->keyBy(fn ($r) => (string) $r->date)]
+                : ['user_id' => null, 'rows' => collect()];
+        }
+        $real = $this->realAttCache[$reqKey][$key];
+        if (!$real['user_id']) {
+            return null;
+        }
+        $row = $real['rows'][$date] ?? null;
+        return $row ?: false;
+    }
+
+    private function siteName(?int $siteId): ?string
+    {
+        $reqKey = spl_object_id(request());
+        if (!isset($this->siteNames[$reqKey])) {
+            $this->siteNames[$reqKey] = Site::pluck('name', 'id')->all();
+        }
+        return $siteId ? ($this->siteNames[$reqKey][$siteId] ?? null) : null;
+    }
+
     private function attendanceFor(array $emp, string $date, array $d): ?array
     {
         if (!$this->serviceDay($date, $d)) {
             return null;
+        }
+        $real = $this->realAttRow($emp, $date);
+        if ($real === false) {
+            return null;
+        }
+        if ($real) {
+            $inAt = $real->in_at ? date('Y-m-d H:i:s', strtotime($real->in_at)) : null;
+            $outAt = $real->out_at ? date('Y-m-d H:i:s', strtotime($real->out_at)) : null;
+            $in = $inAt ? substr($inAt, 11, 5) : null;
+            $minutes = ($inAt && $outAt) ? max(0, (int) round((strtotime($outAt) - strtotime($inAt)) / 60)) : 0;
+            return [
+                'date' => $date,
+                'site' => $this->siteName($real->site_id ? (int) $real->site_id : null) ?: ($emp['site'] ?: ($emp['team'] ?? '')),
+                'in_at' => $inAt,
+                'out_at' => $outAt,
+                'minutes' => $minutes,
+                'late' => $in && $in > '08:10',
+                'real' => true,
+            ];
         }
         $seed = crc32($emp['id'] . $date . 'a') % 100;
         $shiftStart = '05:00';
@@ -210,6 +337,14 @@ class EmployeeApiController extends Controller
         $att = $this->attendanceFor($emp, $date, $d);
         if (!$att) {
             return ['status' => 'out', 'in_at' => null, 'out_at' => null];
+        }
+        // Real clock rows drive today's shift status.
+        if ($date === $d['today'] && !empty($att['real'])) {
+            return [
+                'status' => $att['out_at'] ? 'done' : ($att['in_at'] ? 'in' : 'out'),
+                'in_at' => $att['in_at'],
+                'out_at' => $att['out_at'],
+            ];
         }
         // Today uses the live shift times from the dataset.
         if ($date === $d['today'] && $emp['in_at']) {
@@ -250,6 +385,13 @@ class EmployeeApiController extends Controller
         }
 
         $clock = $this->clockFor($emp, $date, $d);
+
+        if ($this->isRealEmp($emp)) {
+            if ($emp['kind'] === 'supervisor') {
+                return $this->supervisorHomeReal($user, $emp, $d, $date, $isToday, $serviceDay, $onLeave, $clock, $request);
+            }
+            return $this->workerHomeReal($user, $emp, $d, $date, $isToday, $serviceDay, $onLeave, $clock);
+        }
 
         if ($isSupervisor) {
             return $this->supervisorHome($emp, $d, $date, $isToday, $serviceDay, $onLeave, $clock, $request);
@@ -309,10 +451,256 @@ class EmployeeApiController extends Controller
         return ['total' => $total, 'done' => $done, 'absent' => $absent, 'left' => $left, 'interior' => $interior];
     }
 
+    /* ============================== REAL HOME ============================== */
+
+    private function workerHomeReal(User $user, array $emp, array $d, string $date, bool $isToday, bool $serviceDay, bool $onLeave, array $clock): \Illuminate\Http\JsonResponse
+    {
+        $site = $emp['site_id'] ? Site::find($emp['site_id']) : null;
+        $mates = Employee::where('team_id', $emp['team_id'])->where('kind', 'worker')
+            ->where('user_id', '!=', $user->id)->with('user')->get()
+            ->map(fn ($e) => $e->user?->name)->filter()->values()->all();
+        $items = ($serviceDay && $emp['team_id']) ? app(Visits::class)->forTeamDay((int) $emp['team_id'], $date) : [];
+        $counts = $this->counts($items);
+        $activeVisit = null;
+        foreach ($items as $it) {
+            if ($it['visit']['status'] === 'in_progress') {
+                $activeVisit = $it['visit']['id'];
+            }
+        }
+        return $this->ok([
+            'kind' => 'worker',
+            'date' => $date,
+            'is_today' => $isToday,
+            'service_day' => $serviceDay,
+            'on_leave' => $onLeave,
+            'clock' => $clock,
+            'shift' => ['start' => '05:00'],
+            'site' => $site ? ['id' => $site->id, 'name' => $site->name, 'radius' => (int) $site->radius, 'lat' => (float) $site->lat, 'lng' => (float) $site->lng] : null,
+            'team' => $emp['team'],
+            'team_id' => $emp['team_id'],
+            'areas' => $site ? [$site->name] : [],
+            'mates' => $mates,
+            'counts' => $counts,
+            'items' => $items,
+            'active_visit' => $activeVisit,
+            'unread' => $this->unreadCount($user->id),
+        ]);
+    }
+
+    /** Minimal emp-shaped array so clock/leaves helpers work for a team member. */
+    private function liteEmp(Employee $e): array
+    {
+        $u = $e->user;
+        return [
+            'id' => $u?->id ?? $e->user_id,
+            'phone_local' => $this->phoneLocal((string) ($u?->phone ?? '')),
+            'site' => $e->site?->name,
+            'team' => $e->team?->name,
+            'in_at' => null,
+            'out_at' => null,
+            'real' => true,
+        ];
+    }
+
+    /** Approved leave dates (Y-m-d) for a user id. */
+    private function approvedLeaveDates(int $userId): array
+    {
+        return DB::table('leaves')->where('employee_id', $userId)->where('status', 'approved')
+            ->pluck('date')->map(fn ($d) => (string) $d)->all();
+    }
+
+    private function supervisedTeamIds(int $userId): array
+    {
+        return Team::where('active', true)->where(function ($q) use ($userId) {
+            $q->where('supervisor_id', $userId)
+                ->orWhere(fn ($q2) => $q2->whereNull('supervisor_id')->whereHas('site', fn ($s) => $s->where('supervisor_id', $userId)));
+        })->pluck('id')->all();
+    }
+
+    private function supervisorHomeReal(User $user, array $emp, array $d, string $date, bool $isToday, bool $serviceDay, bool $onLeave, array $clock, Request $request): \Illuminate\Http\JsonResponse
+    {
+        $visitsSvc = app(Visits::class);
+        $hx = $this->hx();
+        $settings = $hx->settings();
+        $quota = (int) ($settings['interior_quota'] ?? 4);
+        $maxCars = (int) ($settings['team_max_cars'] ?? 10);
+        $since30 = now()->subDays(30)->toDateString();
+        $since60 = now()->subDays(60)->toDateTimeString();
+
+        $teams = Team::with('site')->where('active', true)->where(function ($q) use ($user) {
+            $q->where('supervisor_id', $user->id)
+                ->orWhere(fn ($q2) => $q2->whereNull('supervisor_id')->whereHas('site', fn ($s) => $s->where('supervisor_id', $user->id)));
+        })->orderBy('name')->get();
+
+        $selectedId = (int) $request->query('team_id', 0) ?: (int) ($teams->first()->id ?? 0);
+
+        $teamsOut = [];
+        $totals = ['total' => 0, 'done' => 0, 'absent' => 0, 'left' => 0, 'interior' => 0];
+        $itemsByTeam = [];
+        $selected = null;
+        foreach ($teams as $t) {
+            $items = $visitsSvc->forTeamDay($t->id, $date);
+            $itemsByTeam[$t->id] = $items;
+            $counts = $this->counts($items);
+            foreach (['total', 'done', 'absent', 'left', 'interior'] as $k) {
+                $totals[$k] += $counts[$k];
+            }
+            $memberNames = Employee::where('team_id', $t->id)->where('kind', 'worker')->with('user')->get()
+                ->map(fn ($e) => $e->user?->name)->filter()->values()->all();
+            $openComplaints = Complaint::where('team_id', $t->id)->where('status', 'open')->count();
+            $agg = Visit::where('team_id', $t->id)->whereNotNull('rating')->where('date', '>=', $since30)
+                ->selectRaw('AVG(rating) AS a, COUNT(*) AS c')->first();
+            $teamsOut[] = [
+                'id' => $t->id,
+                'name' => $t->name,
+                'site' => $t->site?->name ?? 'No area',
+                'cars' => Car::where('team_id', $t->id)->where('active', true)->count(),
+                'open_complaints' => $openComplaints,
+                'day' => $counts,
+                'rating' => $agg->a !== null ? round((float) $agg->a, 1) : null,
+                'ratings' => (int) ($agg->c ?? 0),
+                'members' => $memberNames,
+            ];
+            if ($t->id === $selectedId) {
+                $selected = $t;
+            }
+        }
+        if (!$selected && $teams->isNotEmpty()) {
+            $selected = $teams->first();
+            $selectedId = $selected->id;
+        }
+
+        $teamItems = $selected ? ($itemsByTeam[$selected->id] ?? []) : [];
+
+        // Members of the selected team with live status.
+        $members = [];
+        if ($selected) {
+            foreach (Employee::where('team_id', $selected->id)->where('kind', 'worker')->with(['user', 'site', 'team'])->get() as $me) {
+                $u = $me->user;
+                if (!$u) {
+                    continue;
+                }
+                $busy = null;
+                foreach ($teamItems as $it) {
+                    if ($it['visit']['status'] === 'in_progress' && (int) ($it['visit']['employee_id'] ?? 0) === (int) $u->id) {
+                        $busy = $it['car']['plate'];
+                    }
+                }
+                $mClock = $this->clockFor($this->liteEmp($me), $date, $d);
+                $members[] = [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'phone' => $this->phoneLocal($u->phone),
+                    'photo' => $this->fileUrl($me->photo),
+                    'verified' => $me->police_status === 'verified',
+                    'on_leave' => in_array($date, $this->approvedLeaveDates((int) $u->id), true),
+                    'in_at' => $mClock['in_at'],
+                    'out_at' => $mClock['out_at'],
+                    'busy' => $busy,
+                ];
+            }
+        }
+
+        // All cars of the selected team.
+        $carsOut = [];
+        if ($selected) {
+            foreach (Car::with(['customer.user', 'perfume'])->where('team_id', $selected->id)->where('active', true)->orderBy('slot')->get() as $car) {
+                $carsOut[] = [
+                    'plate' => $car->plate,
+                    'name' => trim($car->make . ' ' . $car->model),
+                    'customer' => $car->customer?->user?->name ?? '',
+                    'details' => trim(implode(' ', array_filter([$car->color, $car->year, $car->body_type]))),
+                    'parking' => $car->parking,
+                    'slot_label' => $car->slot ? $hx->slotLabel($car->slot) : null,
+                    'interior_used' => Visit::where('car_id', $car->id)->where('interior_done', true)
+                        ->where('date', 'like', now()->format('Y-m') . '%')->count(),
+                    'interior_quota' => $quota,
+                    'interior_next' => DB::table('interior_requests')->where('car_id', $car->id)
+                        ->where('date', '>=', $date)->orderBy('date')->value('date'),
+                ];
+            }
+        }
+
+        // Reviews (last 30 days) and complaints (last 60 days) for the selected team.
+        $reviews = [];
+        $complaints = [];
+        if ($selected) {
+            $reviews = Visit::with(['car', 'employee'])->where('team_id', $selected->id)
+                ->whereNotNull('rating')->where('date', '>=', $since30)
+                ->orderByDesc('date')->orderByDesc('id')->limit(40)->get()
+                ->map(fn (Visit $v) => [
+                    'rating' => $v->rating,
+                    'date' => $v->date->toDateString(),
+                    'plate' => $v->car?->plate,
+                    'by' => $v->employee?->name,
+                    'note' => $v->rating_note,
+                ])->all();
+            usort($reviews, fn ($a, $b) => strcmp($b['date'], $a['date']));
+
+            $complaints = Complaint::with(['car.customer.user', 'visit', 'employee'])
+                ->where('team_id', $selected->id)
+                ->where(fn ($q) => $q->where('status', 'open')->orWhere('created_at', '>=', $since60))
+                ->orderByRaw("CASE WHEN status = 'open' THEN 0 ELSE 1 END")
+                ->orderByDesc('id')->limit(40)->get()
+                ->map(fn (Complaint $k) => [
+                    'id' => $k->id,
+                    'status' => $k->status,
+                    'created_at' => $k->created_at?->format('Y-m-d H:i:s'),
+                    'resolved_at' => $k->resolved_at?->format('Y-m-d H:i:s'),
+                    'plate' => $k->car?->plate,
+                    'customer' => $k->customer?->name ?? '',
+                    'clean_date' => $k->visit?->date?->toDateString(),
+                    'text' => $k->text,
+                    'employee' => $k->employee?->name,
+                    'resolved_by' => $k->resolved_role,
+                    'resolution_note' => $k->resolution_note,
+                ])->all();
+        }
+
+        $areas = $teams->map(fn ($t) => $t->site?->name)->filter()->unique()->values()
+            ->merge(Site::where('supervisor_id', $user->id)->where('active', true)->pluck('name'))
+            ->unique()->values()->all();
+
+        return $this->ok([
+            'kind' => 'supervisor',
+            'date' => $date,
+            'is_today' => $isToday,
+            'service_day' => $serviceDay,
+            'on_leave' => $onLeave,
+            'clock' => $clock,
+            'shift' => ['start' => '05:00'],
+            'site' => null,
+            'team' => null,
+            'team_id' => null,
+            'areas' => $areas,
+            'mates' => [],
+            'counts' => $totals,
+            'items' => [],
+            'active_visit' => null,
+            'unread' => $this->unreadCount($user->id),
+            'sup' => [
+                'teams' => $teamsOut,
+                'team_id' => $selectedId,
+                'max_cars' => $maxCars,
+                'members' => $members,
+                'cars' => $carsOut,
+                'reviews' => $reviews,
+                'complaints' => $complaints,
+                'items' => $teamItems,
+            ],
+        ]);
+    }
+
     /* ============================== SUPERVISOR ============================== */
 
     private function supervisorTeams(array $emp, array $d): array
     {
+        if ($this->isRealEmp($emp)) {
+            return Team::with('site')->where('active', true)->where(function ($q) use ($emp) {
+                $q->where('supervisor_id', $emp['id'])
+                    ->orWhere(fn ($q2) => $q2->whereNull('supervisor_id')->whereHas('site', fn ($s) => $s->where('supervisor_id', $emp['id'])));
+            })->orderBy('name')->get()->all();
+        }
         // Teams in the areas this supervisor looks after.
         $siteIds = array_map(fn ($s) => $s['id'], array_filter($d['sites'], fn ($s) => $s['supervisor_id'] === $emp['id']));
         if (!$siteIds) {
@@ -504,9 +892,10 @@ class EmployeeApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
-        ['d' => $d, 'emp' => $emp] = $this->me();
+        ['user' => $user, 'd' => $d, 'emp' => $emp] = $this->me();
         $site = $this->siteOf($d, $emp['site_id']);
         $isIn = $request->input('type') === 'in';
+        $dist = null;
 
         if ($site) {
             $dist = $this->distanceM((float) $request->input('lat'), (float) $request->input('lng'), (float) $site['lat'], (float) $site['lng']);
@@ -520,6 +909,32 @@ class EmployeeApiController extends Controller
         if ($acc > $maxAcc) {
             return $this->fail('Your location is not accurate enough (about ' . round($acc) . ' m). Step into the open and try again.', 422, 'location');
         }
+
+        // Persist the punch to the real attendance table.
+        $realEmp = Employee::where('user_id', $user->id)->first();
+        $lat = (float) $request->input('lat');
+        $lng = (float) $request->input('lng');
+        $siteId = $realEmp->site_id ?? ($emp['site_id'] ?? null);
+        $row = DB::table('attendance')->where('employee_id', $user->id)->where('date', now()->toDateString())->first();
+        $stamp = [
+            'site_id' => $siteId,
+            $isIn ? 'in_at' : 'out_at' => now()->toDateTimeString(),
+            ($isIn ? 'in' : 'out') . '_lat' => $lat,
+            ($isIn ? 'in' : 'out') . '_lng' => $lng,
+            ($isIn ? 'in' : 'out') . '_acc' => $acc,
+            ($isIn ? 'in' : 'out') . '_dist' => $dist,
+            'updated_at' => now(),
+        ];
+        if ($row) {
+            DB::table('attendance')->where('id', $row->id)->update($stamp);
+        } else {
+            DB::table('attendance')->insert($stamp + [
+                'employee_id' => $user->id,
+                'date' => now()->toDateString(),
+                'created_at' => now(),
+            ]);
+        }
+        $this->realAttCache = [];
 
         $time = now()->format('H:i');
         return $this->ok([
@@ -590,6 +1005,19 @@ class EmployeeApiController extends Controller
         $hx = $this->hx();
         $notice = (int) ($d['settings']['leave_notice_days'] ?? 2);
         $earliest = date('Y-m-d', strtotime($d['today'] . ' +' . $notice . ' days'));
+        if ($this->isRealEmp($emp)) {
+            $items = DB::table('leaves')->where('employee_id', $emp['id'])->orderByDesc('date')->limit(30)->get()
+                ->map(fn ($r) => [
+                    'id' => $r->id,
+                    'employee_id' => $r->employee_id,
+                    'date' => (string) $r->date,
+                    'reason' => $r->reason,
+                    'status' => $r->status,
+                    'admin_note' => $r->admin_note,
+                    'created_at' => (string) $r->created_at,
+                ])->all();
+            return ['notice_days' => $notice, 'earliest' => $earliest, 'items' => $items];
+        }
         // Demo requests: one pending, one approved last month, one declined.
         $items = [
             ['id' => 1, 'employee_id' => $emp['id'], 'date' => date('Y-m-d', strtotime($d['today'] . ' +5 days')), 'reason' => 'Family function out of town.', 'status' => 'pending', 'admin_note' => null, 'created_at' => $d['today'] . ' 10:00:00'],
@@ -617,11 +1045,30 @@ class EmployeeApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
+        if ($this->isRealEmp($emp)) {
+            DB::table('leaves')->insert([
+                'employee_id' => $emp['id'],
+                'date' => $v->validated()['date'],
+                'reason' => $request->input('reason'),
+                'status' => 'pending',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            \App\Services\Notifier::role('admin', 'leave',
+                $emp['name'] . ' requested a day off',
+                \Carbon\Carbon::parse($v->validated()['date'])->format('j M Y') . ($request->input('reason') ? ': ' . $request->input('reason') : ''),
+                'requests');
+        }
         return $this->ok(['message' => 'Request sent. HEXAGON will confirm shortly.']);
     }
 
     public function cancelLeave(Request $request, $id)
     {
+        ['d' => $d, 'emp' => $emp] = $this->me();
+        if ($this->isRealEmp($emp)) {
+            DB::table('leaves')->where('id', (int) $id)->where('employee_id', $emp['id'])
+                ->where('status', 'pending')->delete();
+        }
         return $this->ok(['message' => 'Request withdrawn.']);
     }
 
@@ -639,7 +1086,7 @@ class EmployeeApiController extends Controller
         $payroll = app(Payroll::class);
         $empModel = Employee::where('user_id', $user->id)->first();
         $line = $empModel ? $payroll->line($empModel, $month) : null;
-        $breakdown = $line ? $line['breakdown'] : ['lines' => [], 'earn' => 0, 'deductions' => 0, 'advances' => 0, 'computed' => 0, 'override' => null];
+        $breakdown = $line ? $line['breakdown'] : ['lines' => [], 'earn' => 0, 'deductions' => 0, 'advances' => 0, 'computed' => 0, 'override' => null, 'counts' => ['complaints' => 0, 'offs' => 0, 'lates' => 0, 'cars' => 0, 'reviews' => 0]];
         $net = $line ? $line['net'] : 0;
 
         $monthAdvances = $empModel ? $payroll->advancesForMonth($empModel->id, $month) : collect();
@@ -660,7 +1107,11 @@ class EmployeeApiController extends Controller
         $supervised = [];
         if ($emp['kind'] === 'supervisor') {
             foreach ($this->supervisorTeams($emp, $d) as $t) {
-                $supervised[] = $this->siteOf($d, $t['site_id'])['name'] ?? $t['site'];
+                if ($this->isRealEmp($emp)) {
+                    $supervised[] = $t->site?->name ?? 'No area';
+                } else {
+                    $supervised[] = $this->siteOf($d, $t['site_id'])['name'] ?? $t['site'];
+                }
             }
         }
 
@@ -675,8 +1126,8 @@ class EmployeeApiController extends Controller
             'title' => $emp['job_title'],
             'code' => $emp['code'],
             'kind' => $emp['kind'],
-            'team' => $emp['kind'] === 'supervisor' ? implode(', ', array_unique($supervised)) : ($team['name'] ?? null),
-            'site' => $emp['kind'] === 'supervisor' ? implode(', ', array_unique($supervised)) : ($site['name'] ?? $emp['site']),
+            'team' => $emp['kind'] === 'supervisor' ? implode(', ', array_unique($supervised)) : ($this->isRealEmp($emp) ? $emp['team'] : ($team['name'] ?? null)),
+            'site' => $emp['kind'] === 'supervisor' ? implode(', ', array_unique($supervised)) : ($this->isRealEmp($emp) ? $emp['site'] : ($site['name'] ?? $emp['site'])),
             'join_date' => $emp['join_date'],
             'cnic' => $emp['cnic'],
             'dob' => $emp['dob'],
@@ -731,13 +1182,79 @@ class EmployeeApiController extends Controller
         return null;
     }
 
+    /** Find a real visit the employee may act on (workers: own team; supervisors: their teams). */
+    private function findRealVisit(User $user, array $emp, int $visitId): ?Visit
+    {
+        $v = Visit::with(['car.team', 'car.customer.user', 'car.site', 'employee'])->find($visitId);
+        if (!$v) {
+            return null;
+        }
+        $teamId = $v->team_id ?? $v->car?->team_id;
+        if ($emp['kind'] === 'worker') {
+            return (int) $teamId === (int) $emp['team_id'] ? $v : null;
+        }
+        if ($emp['kind'] === 'supervisor' && $this->isRealEmp($emp)) {
+            return in_array((int) $teamId, array_map('intval', $this->supervisedTeamIds($user->id)), true) ? $v : null;
+        }
+        return null;
+    }
+
+    private function realItem(Visit $v): array
+    {
+        return app(Visits::class)->employeeItem(
+            $v->fresh(['car.team', 'car.customer.user', 'car.site', 'employee'])
+        );
+    }
+
+    /** Tell the customer their car's visit changed state. */
+    private function notifyCustomerVisit(Visit $visit, string $state): void
+    {
+        $visit->loadMissing('car.customer.user');
+        $customerUser = $visit->car?->customer?->user;
+        if (!$customerUser) {
+            return;
+        }
+        $plate = $visit->car->plate;
+        if ($state === 'done') {
+            \App\Services\Notifier::to($customerUser->id, 'visit', $plate . ' is clean',
+                'Your car was washed today. Open the app to see the before and after photos and rate the clean.', 'today');
+        } elseif ($state === 'absent') {
+            \App\Services\Notifier::to($customerUser->id, 'visit', $plate . ' was not found',
+                'Your team could not find the car at the parking spot today. Message us if it was parked elsewhere.', 'today');
+        }
+    }
+
+    private function unreadCount(int $userId): int
+    {
+        return (int) DB::table('notifications')->where('user_id', $userId)->whereNull('read_at')->count();
+    }
+
     public function startVisit(Request $request)
     {
         $v = Validator::make($request->all(), ['visit_id' => 'required|integer', 'photo_id' => 'nullable']);
         if ($v->fails()) {
             return $this->invalid($v);
         }
-        ['d' => $d] = $this->me();
+        ['user' => $user, 'd' => $d, 'emp' => $emp] = $this->me();
+        if ($this->isRealEmp($emp)) {
+            $visit = $this->findRealVisit($user, $emp, (int) $request->input('visit_id'));
+            if (!$visit) {
+                return $this->fail('Visit not found.', 404);
+            }
+            if ($visit->date->toDateString() !== now()->toDateString()) {
+                return $this->fail('You can start cars on the day only.', 422);
+            }
+            if ($visit->status !== 'scheduled') {
+                return $this->fail('This car is not waiting to be started.', 422);
+            }
+            $visit->update([
+                'status' => 'in_progress',
+                'started_at' => now(),
+                'employee_id' => $user->id,
+                'before_photo' => $request->input('photo_id') ?: $visit->before_photo,
+            ]);
+            return $this->ok(['item' => $this->realItem($visit)]);
+        }
         $found = $this->findVisitItem($d, (int) $request->input('visit_id'));
         if (!$found) {
             return $this->fail('Visit not found.', 404);
@@ -766,7 +1283,31 @@ class EmployeeApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
-        ['d' => $d] = $this->me();
+        ['user' => $user, 'd' => $d, 'emp' => $emp] = $this->me();
+        if ($this->isRealEmp($emp)) {
+            $visit = $this->findRealVisit($user, $emp, (int) $request->input('visit_id'));
+            if (!$visit) {
+                return $this->fail('Visit not found.', 404);
+            }
+            if (!in_array($visit->status, ['in_progress', 'scheduled'], true)) {
+                return $this->fail('This car is not being cleaned.', 422);
+            }
+            if ($visit->interior_due && !$request->input('interior')) {
+                return $this->fail('Choose whether the interior was cleaned.', 422, 'interior');
+            }
+            $visit->update([
+                'status' => 'done',
+                'started_at' => $visit->started_at ?: now()->subMinutes(40),
+                'finished_at' => now(),
+                'employee_id' => $visit->employee_id ?: $user->id,
+                'interior_done' => $visit->interior_due ? ($request->input('interior') === 'done' ? true : false) : $visit->interior_done,
+                'interior_note' => $visit->interior_due && $request->input('interior') === 'skipped' ? $request->input('interior_note') : $visit->interior_note,
+                'note' => $request->input('note'),
+                'after_photo' => $request->input('photo_id') ?: $visit->after_photo,
+            ]);
+            $this->notifyCustomerVisit($visit, 'done');
+            return $this->ok(['item' => $this->realItem($visit)]);
+        }
         $found = $this->findVisitItem($d, (int) $request->input('visit_id'));
         if (!$found) {
             return $this->fail('Visit not found.', 404);
@@ -795,7 +1336,24 @@ class EmployeeApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
-        ['d' => $d] = $this->me();
+        ['user' => $user, 'd' => $d, 'emp' => $emp] = $this->me();
+        if ($this->isRealEmp($emp)) {
+            $visit = $this->findRealVisit($user, $emp, (int) $request->input('visit_id'));
+            if (!$visit) {
+                return $this->fail('Visit not found.', 404);
+            }
+            if (!in_array($visit->status, ['scheduled', 'in_progress'], true)) {
+                return $this->fail('This car cannot be marked absent.', 422);
+            }
+            $visit->update([
+                'status' => 'absent',
+                'arrived_at' => now(),
+                'employee_id' => $visit->employee_id ?: $user->id,
+                'absent_photo' => $request->input('photo_id') ?: $visit->absent_photo,
+            ]);
+            $this->notifyCustomerVisit($visit, 'absent');
+            return $this->ok(['item' => $this->realItem($visit)]);
+        }
         $found = $this->findVisitItem($d, (int) $request->input('visit_id'));
         if (!$found) {
             return $this->fail('Visit not found.', 404);
@@ -818,6 +1376,24 @@ class EmployeeApiController extends Controller
         ]);
         if ($v->fails()) {
             return $this->invalid($v);
+        }
+        ['user' => $user, 'd' => $d, 'emp' => $emp] = $this->me();
+        if ($this->isRealEmp($emp)) {
+            $visit = $this->findRealVisit($user, $emp, (int) $request->input('visit_id'));
+            if (!$visit) {
+                return $this->fail('Visit not found.', 404);
+            }
+            DB::table('pressure_recs')->insert([
+                'car_id' => $visit->car_id,
+                'visit_id' => $visit->id,
+                'employee_id' => $user->id,
+                'note' => $request->input('note'),
+                'photo' => $request->input('photo_id'),
+                'status' => 'open',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return $this->ok(['message' => 'Recommendation sent to the customer.']);
         }
         return $this->ok(['message' => 'Recommendation sent to the customer.']);
     }
