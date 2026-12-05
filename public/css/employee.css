@@ -30,7 +30,7 @@
 .dayswitch .chip { flex: 1; justify-content: center; }
 
 /* The fixed car list */
-.joblist { display: grid; gap: 10px; }
+.joblist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 
 .job {
   position: relative;
@@ -250,7 +250,7 @@
 .supsearch .ic { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--text-3); pointer-events: none; }
 .supsearch .input { padding-left: 42px; min-height: 44px; }
 
-.supcars, .suplist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.supcars, .suplist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .supcar { display: grid; grid-template-columns: 62px 1fr; gap: 12px; padding: 12px 14px; border-radius: var(--r-card); background: var(--surface); box-shadow: var(--shadow-1); }
 .supcar__time { font-weight: 700; font-variant-numeric: tabular-nums; font-size: var(--fs-sm); padding-top: 3px; }
 .supcar__body { display: grid; gap: 4px; min-width: 0; }

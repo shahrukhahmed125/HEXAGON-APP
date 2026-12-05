@@ -85,7 +85,7 @@
 }
 
 /* Booked interior cleans */
-.ibook { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.ibook { margin: 14px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .ibook__row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .ibook__icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 10px; background: var(--sunken); color: var(--text-2); }
 .ibook__day { flex: 1; font-weight: 600; font-size: var(--fs-sm); }
@@ -207,6 +207,7 @@
 /* Perks */
 .perk {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 18px;
   border-radius: var(--r-card);
@@ -258,6 +259,7 @@
 
 .paybox {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-top: 12px;
 }
@@ -273,7 +275,7 @@
 }
 
 .paybox__label { font-size: var(--fs-xs); font-weight: 600; color: var(--text-3); }
-.paybox__value { font-weight: 600; white-space: pre-line; font-variant-numeric: tabular-nums; }
+.paybox__value { font-weight: 600; white-space: pre-line; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .doc-frame { overflow-x: auto; border-radius: 18px; }
 
