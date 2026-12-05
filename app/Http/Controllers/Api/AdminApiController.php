@@ -184,7 +184,7 @@ class AdminApiController extends Controller
                 'overdue_count' => count($overdueInv),
             ],
             'counts' => [
-                'customers' => User::where('role', 'customer')->where('status', '!=', 'disabled')->count(),
+                'customers' => User::role('customer')->where('status', '!=', 'disabled')->count(),
                 'cars' => Car::where('active', true)->count(),
                 'employees' => Employee::count(),
                 'washes_month' => 214,

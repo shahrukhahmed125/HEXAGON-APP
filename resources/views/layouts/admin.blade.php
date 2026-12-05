@@ -42,10 +42,7 @@
             </nav>
             <div class="side__foot">
                 <div class="side__me"><span class="avatar avatar--sm" id="me-avatar"></span><div style="flex:1;min-width:0"><div class="side__me-name truncate" id="me-name">{{ auth()->user()->name }}</div><div class="side__me-role">Admin</div></div>
-                    <form action="{{ route('logout') }}" method="POST" style="display: inline;">
-                        @csrf
-                        <button type="submit" class="icon-btn" aria-label="Sign out"><svg class="ic" aria-hidden="true"><use href="#i-sign-out"></use></svg></button>
-                    </form>
+                    <button type="button" class="icon-btn" data-signout aria-label="Sign out"><svg class="ic" aria-hidden="true"><use href="#i-sign-out"></use></svg></button>
                 </div>
                 <p class="credit" style="color:var(--on-stage-3);padding-bottom:0">Designed &amp; Developed with <svg viewBox="0 0 256 256" aria-hidden="true" focusable="false"><path d="M178 40c-20.6 0-38.5 9.5-50 25.3C116.5 49.5 98.6 40 78 40a62 62 0 0 0-62 62c0 70 103.6 126.9 108 129.3a8 8 0 0 0 8 0C136.4 228.9 240 172 240 102a62 62 0 0 0-62-62Z"/></svg><span class="sr-only">love</span> by Fast Webs</p>
             </div>
