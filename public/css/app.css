@@ -419,12 +419,38 @@ p { margin: 0; text-wrap: pretty; }
 .btn--go .btn__end { background: rgba(4, 23, 12, 0.12); }
 .btn:hover .btn__end { transform: translateX(2px); }
 
-.btn .spin { display: none; }
-.btn.is-busy { pointer-events: none; }
-.btn.is-busy > :not(.spin) { opacity: 0; }
-.btn.is-busy .spin { display: block; position: absolute; inset: 0; margin: auto; }
+.is-busy { pointer-events: none; }
+
+/* Text buttons keep their label; the spinner takes the arrow's spot at the end. */
+.btn.is-busy { padding-right: 46px; }
+.btn.is-busy .btn__end { display: none; }
+.btn.is-busy .spin {
+  display: block;
+  position: absolute;
+  right: 14px;
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+}
+
+/* Icon-only buttons keep the centred spinner. */
+.icon-btn.is-busy > :not(.spin) { opacity: 0; }
+.icon-btn.is-busy .spin {
+  display: block;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+
+/* Text links get a small inline spinner. */
+.link-btn.is-busy .spin {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: -4px;
+}
 
 .spin {
+  display: none;
   width: 20px;
   height: 20px;
   border-radius: 50%;
