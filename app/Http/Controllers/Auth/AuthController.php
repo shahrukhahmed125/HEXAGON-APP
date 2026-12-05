@@ -48,13 +48,16 @@ class AuthController extends Controller
         }
     }
 
-    public function logout()
+    public function logout(\Illuminate\Http\Request $request)
     {
         $this->authService->logout();
-        return response()->json([
-            'success' => true,
-            'redirect' => route('login'),
-            'message' => 'You have been logged out.'
-        ]);
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'redirect' => route('login'),
+                'message' => 'You have been logged out.'
+            ]);
+        }
+        return redirect()->route('login');
     }
 }
