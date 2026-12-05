@@ -782,7 +782,7 @@ p { margin: 0; text-wrap: pretty; }
 }
 
 /* Option cards (radio-like) */
-.options { display: grid; gap: 10px; }
+.options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 
 .option {
   position: relative;
@@ -851,7 +851,7 @@ p { margin: 0; text-wrap: pretty; }
 .switch[aria-checked="true"]::after { transform: translateX(20px); }
 
 /* ---------- 10. Lists ---------- */
-.list { display: grid; }
+.list { display: grid; grid-template-columns: minmax(0, 1fr); }
 
 .list-row {
   display: flex;
@@ -2088,7 +2088,7 @@ a.list-row:active { opacity: 0.6; }
 .paysum__label { font-size: var(--fs-sm); color: var(--text-3); }
 .paysum__net { font-size: 2rem; font-weight: 600; line-height: 1.1; font-stretch: 80%; font-variation-settings: "wdth" 80; font-variant-numeric: tabular-nums; }
 .payacts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
-.paylines { display: grid; gap: 18px; }
+.paylines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .paylines__head { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1.5px solid var(--ink); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
 .paylines__head span:last-child { color: var(--ink); letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .paylines__list { margin: 0; padding: 0; list-style: none; }
