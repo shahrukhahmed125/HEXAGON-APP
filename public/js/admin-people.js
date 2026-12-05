@@ -194,7 +194,7 @@
         if (yes) { HX.post('a.customer_unsuspend', { id: c.id }).then(function () { HX.toast('Service turned back on', { type: 'go', text: 'The customer and the team were told.' }); HX.router.render(); }); }
       });
     });
-    $view.find('[data-code]').on('click', function () { A.sendCode(c.user_id, c.name.split(' ')[0]); });
+    $view.find('[data-code]').on('click', function () { A.sendCode(c.user_id, c.name.split(' ')[0], this)(' ')[0]); });
     $view.find('[data-inv-new]').on('click', function () { A.newInvoice(c.id); });
     $view.find('[data-car-new]').on('click', function () { carForm(null, c.id, r); });
     $view.find('[data-car-edit]').on('click', function () {
@@ -536,7 +536,7 @@
         deleteEmployee(+$(this).data('emp-del-page'), x.name, function () { HX.router.go('employees'); });
       });
       $view.find('[data-pay-breakdown]').on('click', function () { A.payBreakdown(m, m.month, function () { A.routes.employee(String(x.user_id), $view); }); });
-      $view.find('[data-code]').on('click', function () { A.sendCode(x.user_id, x.name.split(' ')[0]); });
+      $view.find('[data-code]').on('click', function () { A.sendCode(x.user_id, x.name.split(' ')[0], this)(' ')[0]); });
       $view.find('[data-adv]').on('click', function () { A.advanceForm(x.user_id, x.name); });
       $view.find('[data-adv-del]').on('click', function () {
         var id = $(this).data('adv-del');
