@@ -1172,7 +1172,7 @@ class ApiController extends Controller
                 'business_phone' => '+92-339-9111297',
                 'whatsapp' => '+92-339-9111297',
                 'support_hours' => '9:00 AM - 6:00 PM',
-                'website' => 'https://www.hexagoncarcare.pk',
+                'website' => 'https://www.hexagon.pk',
             ],
         ]);
     }
