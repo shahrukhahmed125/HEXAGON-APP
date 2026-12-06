@@ -248,7 +248,7 @@
 
     html += panel('email', 'Email', '<div class="form-grid">' +
       A.field('mail_mode', 'Delivery', { type: 'select', value: s.mail_mode, options: [['mail', 'Send through this hosting account'], ['log', 'Save to the outbox folder (testing)']] }) +
-      A.field('mail_from', 'Send from', { type: 'email', value: s.mail_from, optional: true, hint: 'Use an address on your own domain, e.g. billing@hexagoncarcare.pk, created in cPanel > Email Accounts.' }) + '</div>' +
+      A.field('mail_from', 'Send from', { type: 'email', value: s.mail_from, optional: true, hint: 'Use an address on your own domain, e.g. billing@hexagon.pk, created in cPanel > Email Accounts.' }) + '</div>' +
       '<div class="form-section"><p class="form-section__title">Send a test</p><div style="display:flex;gap:10px;flex-wrap:wrap"><input class="input" type="email" placeholder="you@example.com" data-test-to style="max-width:320px" aria-label="Test email address"><button type="button" class="btn btn--sm btn--soft" data-test-mail>' + ic('paper-plane-tilt', 'ic--s') + 'Send test email</button></div></div>');
 
     html += '<section class="panel" id="set-admins"><div class="panel__head"><h3 class="panel__title">Admin accounts</h3><button type="button" class="btn btn--sm" data-admin-new>' + ic('user-plus', 'ic--s') + 'Add admin</button></div><div class="panel__body panel__body--flush"><div class="tablewrap"><table class="table"><tbody>' + admins.items.map(function (a) {

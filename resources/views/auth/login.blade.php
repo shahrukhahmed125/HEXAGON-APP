@@ -7,20 +7,20 @@
   <meta name="description" content="Sign in to the HEXAGON app to see today’s clean, before and after photos, your schedule and invoices. For HEXAGON customers and staff in Karachi.">
   <meta name="theme-color" content="#07080a">
   <meta name="color-scheme" content="light dark">
-  <link rel="canonical" href="https://app.hexagoncarcare.pk/">
+  <link rel="canonical" href="https://app.hexagon.pk/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="HEXAGON">
   <meta property="og:title" content="HEXAGON app: your daily car care, live">
   <meta property="og:description" content="See when your car was cleaned, with before and after photos, change your time, rate each wash and pay your invoices.">
-  <meta property="og:url" content="https://app.hexagoncarcare.pk/">
-  <meta property="og:image" content="https://app.hexagoncarcare.pk/images/og-image.jpg">
+  <meta property="og:url" content="https://app.hexagon.pk/">
+  <meta property="og:image" content="https://app.hexagon.pk/images/og-image.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="HEXAGON app on a phone, showing a gloss black car marked as cleaned">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="HEXAGON app: your daily car care, live">
   <meta name="twitter:description" content="See when your car was cleaned, with before and after photos, change your time, rate each wash and pay your invoices.">
-  <meta name="twitter:image" content="https://app.hexagoncarcare.pk/images/og-image.jpg">
+  <meta name="twitter:image" content="https://app.hexagon.pk/images/og-image.jpg">
   <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" href="{{ asset('images/favicon.svg') }}" type="image/svg+xml">
   <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
@@ -31,21 +31,21 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&display=swap">
-  <link rel="stylesheet" href="{{ asset('css/app.css?v=1.9.4') }}">
+  <link rel="stylesheet" href="{{ asset('css/app.css?v=1.9.5') }}">
   @verbatim
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "WebApplication",
     "name": "HEXAGON app",
-    "url": "https://app.hexagoncarcare.pk/",
+    "url": "https://app.hexagon.pk/",
     "applicationCategory": "LifestyleApplication",
     "operatingSystem": "Any (web app for Android, iPhone and desktop)",
     "description": "Customer and staff app for HEXAGON, a daily car care subscription in Karachi: today’s clean with before and after photos, schedule changes, ratings, perfume choice, night service requests and invoices.",
     "provider": {
       "@type": "AutoWash",
       "name": "HEXAGON",
-      "url": "https://www.hexagoncarcare.pk/",
+      "url": "https://www.hexagon.pk/",
       "telephone": "+92-339-9111297",
       "slogan": "Showroom shine. Six days a week.",
       "areaServed": { "@type": "City", "name": "Karachi" }
@@ -127,8 +127,8 @@
 
   @include('partials.routes')
   <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
-  <script src="{{ asset('js/icons.js?v=1.9.4') }}"></script>
-  <script src="{{ asset('js/core.js?v=1.9.4') }}"></script>
-  <script src="{{ asset('js/auth.js?v=1.9.4') }}"></script>
+  <script src="{{ asset('js/icons.js?v=1.9.5') }}"></script>
+  <script src="{{ asset('js/core.js?v=1.9.5') }}"></script>
+  <script src="{{ asset('js/auth.js?v=1.9.5') }}"></script>
 </body>
 </html>

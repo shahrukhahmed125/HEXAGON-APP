@@ -143,10 +143,10 @@ class HxDemo
             'business_tagline' => 'Drive clean.',
             'business_phone' => '0300-1112233',
             'whatsapp' => '923001112233',
-            'business_email' => 'billing@hexagoncarcare.pk',
+            'business_email' => 'billing@hexagon.pk',
             'support_hours' => '9am to 9pm, every day',
             'business_address' => 'Office 12, Main Boulevard, DHA Phase 8, Karachi',
-            'website' => 'https://hexagoncarcare.pk',
+            'website' => 'https://hexagon.pk',
             'app_url' => rtrim(config('app.url'), '/') . '/',
             'plan_prices' => ['1' => 4500, '2' => 8000, '3' => 10500],
             'extra_car_price' => 3500,
@@ -180,7 +180,7 @@ class HxDemo
             'leave_notice_days' => 2,
             'geo_max_accuracy' => 80,
             'mail_mode' => 'log',
-            'mail_from' => 'billing@hexagoncarcare.pk',
+            'mail_from' => 'billing@hexagon.pk',
             'qr_discounts' => Cache::get('hx_qr_discounts', 0),
         ];
         $cached = Cache::get('hx_admin_settings');
