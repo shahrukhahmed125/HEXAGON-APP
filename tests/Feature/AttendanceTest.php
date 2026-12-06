@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\Site;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -20,6 +21,8 @@ class AttendanceTest extends TestCase
         foreach (['admin', 'customer', 'employee', 'supervisor'] as $role) {
             \Spatie\Permission\Models\Role::firstOrCreate(['name' => $role]);
         }
+        // Attendance logic only runs on service days (Mon-Sat by default); make every day one so tests don't depend on the weekday.
+        Cache::put('hx_admin_settings', ['service_days' => '1,2,3,4,5,6,7']);
     }
 
     private function makeUser(string $role, string $phone): User

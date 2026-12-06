@@ -1238,7 +1238,7 @@
           return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(k.key) });
         });
       }).then(function (sub) {
-        return HX.post('push.subscribe', { endpoint: sub.endpoint });
+        return HX.post('push.subscribe', { subscription: sub.toJSON() });
       });
     },
     disable: function () {
