@@ -22,6 +22,7 @@ class Notifier
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        Push::sendToUser($userId);
     }
 
     public static function role(string $role, string $type, string $title, string $body = '', string $link = ''): void
