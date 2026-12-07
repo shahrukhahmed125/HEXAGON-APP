@@ -1,27 +1,29 @@
 /* HEXAGON app service worker: offline shell and phone notifications. */
-const VERSION = 'hx-1.9.6';
+const VERSION = 'hx-1.9.7';
 const SHELL = [
   './',
   'offline.html',
-  'css/app.css?v=1.9.6',
-  'css/pages.css?v=1.9.6',
-  'css/customer.css?v=1.9.6',
-  'css/employee.css?v=1.9.6',
-  'css/admin.css?v=1.9.6',
-  'js/icons.js?v=1.9.6',
-  'js/core.js?v=1.9.6',
-  'js/auth.js?v=1.9.6',
-  'js/customer.js?v=1.9.6',
-  'js/employee.js?v=1.9.6',
-  'js/admin.js?v=1.9.6',
-  'js/admin-people.js?v=1.9.6',
-  'js/admin-areas.js?v=1.9.6',
-  'js/admin-money.js?v=1.9.6',
-  'js/admin-setup.js?v=1.9.6',
-  'js/qr.js?v=1.9.6',
+  'css/app.css?v=1.9.7',
+  'css/pages.css?v=1.9.7',
+  'css/customer.css?v=1.9.7',
+  'css/employee.css?v=1.9.7',
+  'css/admin.css?v=1.9.7',
+  'js/icons.js?v=1.9.7',
+  'js/core.js?v=1.9.7',
+  'js/auth.js?v=1.9.7',
+  'js/customer.js?v=1.9.7',
+  'js/employee.js?v=1.9.7',
+  'js/admin.js?v=1.9.7',
+  'js/admin-people.js?v=1.9.7',
+  'js/admin-areas.js?v=1.9.7',
+  'js/admin-money.js?v=1.9.7',
+  'js/admin-setup.js?v=1.9.7',
+  'js/qr.js?v=1.9.7',
   'images/logo-mark.svg',
   'images/logo-wordmark.svg',
   'images/icon-192.png',
+  'images/notification-icon.png',
+  'images/notification-badge.png',
   'images/favicon.svg'
 ];
 
@@ -84,8 +86,8 @@ self.addEventListener('push', (event) => {
         const title = (n && n.title) || 'HEXAGON';
         return self.registration.showNotification(title, {
           body: (n && n.body) || 'You have a new update. Open the app to see it.',
-          icon: 'images/icon-192.png',
-          badge: 'images/icon-192.png',
+          icon: 'images/notification-icon.png',
+          badge: 'images/notification-badge.png',
           tag: n && n.id ? 'hx-' + n.id : 'hx-update',
           data: { url: n && n.link ? home + '#' + n.link : home }
         });
