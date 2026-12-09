@@ -50,6 +50,34 @@
 
   $('#s-code').on('input', function () { this.value = this.value.replace(/\D/g, '').slice(0, 6); });
 
+  /* Auto-dash Pakistani mobile numbers as they are typed: 03001234567 -> 0300-1234567.
+     Skipped for emails; the server accepts any format either way. */
+  function maskPhone(el) {
+    var raw = el.value;
+    if (raw.indexOf('@') !== -1) { return; }
+    var plus = /^\s*\+/.test(raw) ? '+' : '';
+    var digits = raw.replace(/\D/g, '');
+    var groups = null;
+    if (digits.charAt(0) === '0') { groups = [4, 7]; }        // 0300-1234567 (11 digits)
+    else if (digits.charAt(0) === '3') { groups = [3, 7]; }   // 300-1234567  (10 digits, no trunk 0)
+    else if (digits.indexOf('92') === 0) { groups = [2, 3, 7]; } // 92-300-1234567 (12 digits)
+    if (!groups) { return; }
+    var max = groups.reduce(function (a, b) { return a + b; }, 0);
+    digits = digits.slice(0, max);
+    var segs = [], i = 0;
+    groups.forEach(function (n) { var s = digits.slice(i, i + n); if (s) { segs.push(s); } i += n; });
+    var out = plus + segs.join('-');
+    if (out === raw) { return; }
+    var caretDigits = ((raw.slice(0, el.selectionStart || raw.length).match(/\d/g)) || []).length;
+    el.value = out;
+    var seen = 0, pos = plus ? 1 : 0;
+    for (; pos < out.length; pos++) {
+      if (/\d/.test(out.charAt(pos))) { seen++; if (seen === caretDigits) { pos++; break; } }
+    }
+    try { el.setSelectionRange(pos, pos); } catch (e) { /* not selectable */ }
+  }
+  $('#login, #s-phone').on('input', function () { maskPhone(this); });
+
   $('#login-form').on('submit', function (e) {
     e.preventDefault();
     var $f = $(this);

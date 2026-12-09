@@ -18,8 +18,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&display=swap">
-    <link rel="stylesheet" href="{{ asset('css/app.css?v=1.9.7') }}">
-    <link rel="stylesheet" href="{{ asset('css/customer.css?v=1.9.7') }}">
+    <link rel="stylesheet" href="{{ asset('css/app.css?v=1.9.8') }}">
+    <link rel="stylesheet" href="{{ asset('css/customer.css?v=1.9.8') }}">
 </head>
 <body>
     <a class="skip" href="#view">Skip to content</a>
@@ -53,8 +53,8 @@
 
     @include('partials.routes')
     <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
-    <script src="{{ asset('js/icons.js?v=1.9.7') }}"></script>
-    <script src="{{ asset('js/core.js?v=1.9.7') }}"></script>
-    <script src="{{ asset('js/customer.js?v=1.9.7') }}"></script>
+    <script src="{{ asset('js/icons.js?v=1.9.8') }}"></script>
+    <script src="{{ asset('js/core.js?v=1.9.8') }}"></script>
+    <script src="{{ asset('js/customer.js?v=1.9.8') }}"></script>
 </body>
 </html>
