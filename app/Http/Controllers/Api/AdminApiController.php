@@ -1912,17 +1912,27 @@ class AdminApiController extends Controller
 
     public function visitsShow(Request $request, $id)
     {
-        $d = $this->d();
-        $v = collect($d['visits'])->firstWhere('id', (int) $id);
+        $v = Visit::with(['car.customer.user', 'car.team', 'employee'])->find((int) $id);
         if (!$v) {
             return $this->fail('Visit not found.', 404);
         }
-        $car = collect($d['cars'])->firstWhere('id', $v['car_id']);
-        $cust = collect($d['customers'])->firstWhere('id', $v['customer_id']);
+        $car = $v->car;
+        $cust = $car?->customer;
+        $u = $cust?->user;
         return $this->ok([
-            'visit' => $v,
-            'car' => $car ? ['id' => $car['id'], 'plate' => $car['plate'], 'name' => $car['name'], 'team' => $car['team'], 'parking' => $car['parking']] : null,
-            'customer' => ['id' => $cust['id'] ?? 0, 'name' => $cust['name'] ?? '', 'wa' => $cust['phone'] ?? ''],
+            'visit' => app(Visits::class)->visitArrayPublic($v),
+            'car' => $car ? [
+                'id' => $car->id,
+                'plate' => $car->plate,
+                'name' => trim($car->make . ' ' . $car->model),
+                'team' => $car->team?->name,
+                'parking' => $car->parking,
+            ] : null,
+            'customer' => [
+                'id' => $cust->id ?? 0,
+                'name' => $u->name ?? '',
+                'wa' => $u ? preg_replace('/\D/', '', (string) $u->phone) : '',
+            ],
         ]);
     }
 
@@ -1934,6 +1944,12 @@ class AdminApiController extends Controller
         if ($v->fails()) {
             return $this->invalid($v);
         }
+        $visit = Visit::find((int) $id);
+        if (!$visit) {
+            return $this->fail('Visit not found.', 404);
+        }
+        $visit->status = $request->input('status');
+        $visit->save();
         return $this->ok(['updated' => true]);
     }
 
