@@ -26,6 +26,11 @@ class AdminDashboardTest extends TestCase
         $this->assertArrayHasKey('requests', $r->json('data'));
         $this->assertArrayHasKey('counts', $r->json('data'));
 
+        $b = $this->actingAs($admin)->getJson('/admin/data/board')->assertOk();
+        $this->assertArrayHasKey('teams', $b->json('data'));
+        $this->assertArrayHasKey('service_day', $b->json('data'));
+        $this->assertArrayHasKey('planned', $b->json('data'));
+
         // Browser form POST → redirect to login, not JSON.
         $res = $this->actingAs($admin)->post('/logout');
         $res->assertRedirect(route('login'));

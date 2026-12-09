@@ -14,6 +14,7 @@ use App\Models\Site;
 use App\Models\Team;
 use App\Models\User;
 use App\Models\Visit;
+use App\Services\Visits;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -108,16 +109,23 @@ class AdminApiController extends Controller
     {
         $d = $this->d();
         $today = $d['today'];
+        $visitsSvc = app(Visits::class);
 
-        $visitsToday = array_values(array_filter($d['visits'], fn ($v) => $v['date'] === $today));
+        if ($visitsSvc->isServiceDay($today)) {
+            $visitsSvc->ensure($today);
+        }
+
+        $todayVisits = Visit::with(['car.customer.user', 'car.site', 'employee'])
+            ->whereDate('date', $today)->get();
+
         $status = ['scheduled' => 0, 'in_progress' => 0, 'done' => 0, 'absent' => 0, 'missed' => 0];
-        foreach ($visitsToday as $v) {
-            if (isset($status[$v['status']])) {
-                $status[$v['status']]++;
+        foreach ($todayVisits as $v) {
+            if (isset($status[$v->status])) {
+                $status[$v->status] += 1;
             }
         }
 
-        $staff = $this->attendanceRows(now()->toDateString());
+        $staff = $this->attendanceRows($today);
 
         $b = $this->billingSvc();
         $b->cronOverdue();
@@ -127,30 +135,57 @@ class AdminApiController extends Controller
         $collected = (int) DB::table('invoices')->where('status', 'paid')
             ->where('paid_at', '>=', now()->startOfMonth())->sum('total');
 
-        // Last 7 days bars.
+        // Last 7 days — real done/total visit counts.
         $week = [];
         for ($i = 6; $i >= 0; $i--) {
             $date = now()->subDays($i)->toDateString();
-            $done = min(3 + ($i % 3), 7);
-            $week[] = ['date' => $date, 'done' => $done, 'total' => 7 + ($i % 2)];
+            $counts = Visit::whereDate('date', $date)->selectRaw('status, COUNT(*) as c')->groupBy('status')->pluck('c', 'status');
+            $week[] = ['date' => $date, 'done' => (int) ($counts['done'] ?? 0), 'total' => (int) $counts->sum()];
         }
 
-        // Per-area cards.
-        $areas = array_map(function ($s) use ($d, $today) {
-            $siteCars = array_values(array_filter($d['cars'], fn ($c) => $c['site_id'] === $s['id'] && $c['active']));
-            $siteVisits = array_values(array_filter($d['visits'], fn ($v) => $v['date'] === $today && in_array($v['car_id'], array_column($siteCars, 'id'))));
-            $done = count(array_filter($siteVisits, fn ($v) => $v['status'] === 'done'));
-            $staffList = array_values(array_filter($d['employees'], fn ($x) => $x['site_id'] === $s['id'] && $x['kind'] === 'worker'));
+        $monthStart = now()->startOfMonth()->toDateString();
+        $washesMonth = (int) Visit::where('status', 'done')->where('date', '>=', $monthStart)->count();
+        $ratingMonth = Visit::whereNotNull('rating')->where('date', '>=', $monthStart)->avg('rating');
+
+        // Per-area cards — real sites, cars, today's visits and shift state.
+        $attToday = DB::table('attendance')->where('date', $today)->get()->keyBy('employee_id');
+        $areas = Site::where('active', true)->orderBy('name')->get()->map(function ($s) use ($todayVisits, $attToday) {
+            $siteCars = Car::where('site_id', $s->id)->where('active', true)->get();
+            $carIds = $siteCars->pluck('id')->all();
+            $siteVisits = $todayVisits->filter(fn ($v) => in_array($v->car_id, $carIds))->values();
+            $workers = Employee::with('user')->where('site_id', $s->id)->where('kind', 'worker')->get();
+            $rating = Visit::whereHas('car', fn ($c) => $c->where('site_id', $s->id))
+                ->whereNotNull('rating')->where('rated_at', '>=', now()->subDays(30))->avg('rating');
             return [
-                'id' => $s['id'], 'name' => $s['name'],
-                'cars' => count($siteCars), 'done' => $done, 'total' => count($siteVisits),
-                'in_progress' => count(array_filter($siteVisits, fn ($v) => $v['status'] === 'in_progress')),
-                'interior' => count(array_filter($siteVisits, fn ($v) => $v['interior_due'] && !$v['interior_done'])),
-                'absent' => count(array_filter($siteVisits, fn ($v) => $v['status'] === 'absent')),
-                'staff' => array_map(fn ($x) => ['name' => $x['name'], 'state' => !$x['in_at'] ? 'off' : ($x['out_at'] ? 'done' : 'in')], $staffList),
-                'rating' => 4.6,
+                'id' => $s->id, 'name' => $s->name,
+                'cars' => $siteCars->count(),
+                'done' => $siteVisits->where('status', 'done')->count(),
+                'total' => $siteVisits->count(),
+                'in_progress' => $siteVisits->where('status', 'in_progress')->count(),
+                'interior' => $siteVisits->filter(fn ($v) => $v->interior_due && !$v->interior_done)->count(),
+                'absent' => $siteVisits->where('status', 'absent')->count(),
+                'staff' => $workers->map(function ($e) use ($attToday) {
+                    $a = $e->user_id ? ($attToday[$e->user_id] ?? null) : null;
+                    return ['name' => $e->user->name ?? '', 'state' => !$a || !$a->in_at ? 'off' : ($a->out_at ? 'done' : 'in')];
+                })->values()->all(),
+                'rating' => $rating ? round((float) $rating, 1) : null,
             ];
-        }, array_values(array_filter($d['sites'], fn ($s) => $s['active'])));
+        })->values()->all();
+
+        // Low ratings, last 14 days — real rated visits.
+        $lowRatings = Visit::with(['car.customer.user', 'employee'])
+            ->whereNotNull('rating')->where('rating', '<=', 2)
+            ->where('date', '>=', now()->subDays(14)->toDateString())
+            ->orderByDesc('date')->orderByDesc('id')->limit(10)->get()
+            ->map(fn ($v) => [
+                'id' => $v->id,
+                'rating' => $v->rating,
+                'rating_note' => $v->rating_note,
+                'customer' => $v->car?->customer?->user?->name ?? '',
+                'plate' => $v->car?->plate ?? '',
+                'date' => $v->date->toDateString(),
+                'employee' => $v->employee?->name,
+            ])->all();
 
         $toSend = array_values(array_filter($unpaid, fn ($i) => empty($i['wa_sent_at'])));
         // Plans ending within the reminder window (or already past sub_end unpaid).
@@ -187,18 +222,16 @@ class AdminApiController extends Controller
                 'customers' => User::role('customer')->where('status', '!=', 'disabled')->count(),
                 'cars' => Car::where('active', true)->count(),
                 'employees' => Employee::count(),
-                'washes_month' => 214,
-                'rating_month' => 4.6,
+                'washes_month' => $washesMonth,
+                'rating_month' => $ratingMonth ? round((float) $ratingMonth, 2) : null,
             ],
             'ending' => $ending,
-            'low_ratings' => [
-                ['id' => 1, 'rating' => 2, 'rating_note' => 'Seats were not vacuumed properly.', 'customer' => 'Ahmed Raza', 'plate' => 'ISB-771', 'date' => now()->subDays(3)->toDateString(), 'employee' => 'Ali Raza'],
-            ],
+            'low_ratings' => $lowRatings,
             'week' => $week,
             'to_send' => $toSend,
             'lead_days' => (int) ($d['settings']['invoice_lead_days'] ?? 3),
             'areas' => $areas,
-            'service_day' => true,
+            'service_day' => $visitsSvc->isServiceDay($today),
             'night_enabled' => ($d['settings']['night_service'] ?? '0') === '1',
             'suspended' => DB::table('customers')->whereNotNull('suspended_at')->count(),
         ]);
@@ -220,36 +253,60 @@ class AdminApiController extends Controller
     public function board(Request $request)
     {
         $d = $this->d();
-        $date = $request->query('date', $d['today']);
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $request->query('date'))
+            ? $request->query('date')
+            : $d['today'];
 
-        $teamsOut = array_map(function ($t) use ($d, $date) {
-            $teamCars = array_column(array_filter($d['cars'], fn ($c) => $c['team'] === $t['name'] && $c['active']), 'id');
-            $items = array_values(array_filter($d['visits'], fn ($v) => $v['date'] === $date && in_array($v['car_id'], $teamCars)));
-            usort($items, fn ($a, $b) => strcmp($a['slot'], $b['slot']));
+        $visitsSvc = app(Visits::class);
+        $serviceDay = $visitsSvc->isServiceDay($date);
+        if ($serviceDay) {
+            $visitsSvc->ensure($date);
+        }
+
+        $visits = Visit::with(['car.customer.user', 'car.team', 'employee', 'team'])
+            ->whereDate('date', $date)->orderBy('slot')->orderBy('id')->get();
+
+        $teamsOut = Team::where('active', true)->orderBy('name')->get()->map(function ($t) use ($visits) {
+            $items = $visits->filter(fn ($v) => (int) ($v->team_id ?? $v->car?->team_id) === (int) $t->id)->values();
             return [
-                'team' => $t['name'],
-                'items' => array_map(function ($v) use ($d) {
-                    $car = collect($d['cars'])->firstWhere('id', $v['car_id']);
-                    $cust = collect($d['customers'])->firstWhere('id', $v['customer_id']);
-                    return [
-                        'id' => $v['id'], 'date' => $v['date'], 'slot' => $v['slot'], 'slot_label' => $v['slot_label'],
-                        'plate' => $v['plate'], 'car' => $car['name'] ?? '', 'customer' => $cust['name'] ?? '',
-                        'customer_id' => $v['customer_id'], 'kind' => $v['kind'],
-                        'interior_due' => $v['interior_due'], 'employee' => $v['employee'],
-                        'started_at' => $v['started_at'], 'finished_at' => $v['finished_at'],
-                        'parking' => $car['parking'] ?? null,
-                        'before' => $v['before'], 'after' => $v['after'], 'absent' => $v['absent'],
-                        'rating' => $v['rating'], 'status' => $v['status'],
-                    ];
-                }, $items),
+                'team' => $t->name,
+                'items' => $items->map(fn ($v) => $this->boardItem($v))->all(),
             ];
-        }, array_values(array_filter($d['teams'], fn ($t) => $t['active'])));
+        })->values()->all();
 
         return $this->ok([
             'teams' => $teamsOut,
-            'service_day' => true,
-            'planned' => count($d['cars']),
+            'service_day' => $serviceDay,
+            'planned' => Car::where('active', true)->count(),
         ]);
+    }
+
+    private function boardItem(Visit $v): array
+    {
+        $car = $v->car;
+        $cust = $car?->customer?->user;
+        $file = fn ($id) => $id ? route('file.show', (int) $id) : null;
+        return [
+            'id' => $v->id,
+            'date' => $v->date->toDateString(),
+            'slot' => $v->slot,
+            'slot_label' => $v->slot ? $this->slotLabel($v->slot) : null,
+            'plate' => $car->plate ?? '',
+            'car' => $car ? trim($car->make . ' ' . $car->model) : '',
+            'customer' => $cust->name ?? '',
+            'customer_id' => $car->customer_id ?? null,
+            'kind' => $v->kind === 'night' ? 'night' : 'daily',
+            'interior_due' => (bool) $v->interior_due,
+            'employee' => $v->employee?->name,
+            'started_at' => $v->started_at?->format('Y-m-d H:i:s'),
+            'finished_at' => $v->finished_at?->format('Y-m-d H:i:s'),
+            'parking' => $car->parking ?? null,
+            'before' => $file($v->before_photo),
+            'after' => $file($v->after_photo),
+            'absent' => $file($v->absent_photo),
+            'rating' => $v->rating,
+            'status' => $v->status,
+        ];
     }
 
     private function serviceDayFor(string $date): bool
