@@ -43,4 +43,35 @@ class AdminDashboardTest extends TestCase
         $admin2->assignRole('admin');
         $this->actingAs($admin2)->postJson('/auth/logout')->assertOk()->assertJsonPath('data.signed_out', true);
     }
+
+    public function test_maintenance_mode_blocks_non_admins_only(): void
+    {
+        foreach (['admin', 'customer'] as $role) {
+            \Spatie\Permission\Models\Role::firstOrCreate(['name' => $role]);
+        }
+        $admin = User::create(['name' => 'Admin', 'phone' => '0300-0000003', 'password' => Hash::make('x'), 'status' => 'active']);
+        $admin->assignRole('admin');
+        $customer = User::create(['name' => 'Cust', 'phone' => '0300-0000004', 'password' => Hash::make('x'), 'status' => 'active']);
+        $customer->assignRole('customer');
+
+        // Off by default: customer data endpoint reachable.
+        $this->actingAs($customer)->getJson('/customer/data/home')->assertOk();
+
+        // Switch it on via the real settings save endpoint.
+        $this->actingAs($admin)->postJson('/admin/data/settings', [
+            'settings' => ['maintenance_mode' => 1],
+        ])->assertOk();
+
+        // Customer blocked on data + page routes; admin unaffected.
+        $this->actingAs($customer)->getJson('/customer/data/home')->assertStatus(503)->assertJsonPath('maintenance', true);
+        $this->actingAs($customer)->get('/customer/dashboard')->assertStatus(503);
+        $this->actingAs($admin)->getJson('/admin/data/dashboard')->assertOk();
+        $this->actingAs($admin)->get('/admin/dashboard')->assertOk();
+
+        // Switch back off.
+        $this->actingAs($admin)->postJson('/admin/data/settings', [
+            'settings' => ['maintenance_mode' => 0],
+        ])->assertOk();
+        $this->actingAs($customer)->getJson('/customer/data/home')->assertOk();
+    }
 }

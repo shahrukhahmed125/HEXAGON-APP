@@ -15,8 +15,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&display=swap">
-    <link rel="stylesheet" href="{{ asset('css/app.css?v=1.9.8') }}">
-    <link rel="stylesheet" href="{{ asset('css/admin.css?v=1.9.8') }}">
+    <link rel="stylesheet" href="{{ asset('css/app.css?v=1.9.11') }}">
+    <link rel="stylesheet" href="{{ asset('css/admin.css?v=1.9.11') }}">
 </head>
 <body>
     <a class="skip" href="#view">Skip to content</a>
@@ -41,7 +41,7 @@
                 <a class="side__link" href="#settings" data-tab="settings"><svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg>Settings</a>
             </nav>
             <div class="side__foot">
-                <div class="side__me"><span class="avatar avatar--sm" id="me-avatar"></span><div style="flex:1;min-width:0"><div class="side__me-name truncate" id="me-name">{{ auth()->user()->name }}</div><div class="side__me-role">Admin</div></div>
+                <div class="side__me" data-admin-profile role="button" tabindex="0" aria-label="Your account"><span class="avatar avatar--sm" id="me-avatar"></span><div style="flex:1;min-width:0"><div class="side__me-name truncate" id="me-name">{{ auth()->user()->name }}</div><div class="side__me-role">Admin</div></div>
                     <button type="button" class="icon-btn" data-signout aria-label="Sign out"><svg class="ic" aria-hidden="true"><use href="#i-sign-out"></use></svg></button>
                 </div>
                 <p class="credit" style="color:var(--on-stage-3);padding-bottom:0">Designed &amp; Developed with <svg viewBox="0 0 256 256" aria-hidden="true" focusable="false"><path d="M178 40c-20.6 0-38.5 9.5-50 25.3C116.5 49.5 98.6 40 78 40a62 62 0 0 0-62 62c0 70 103.6 126.9 108 129.3a8 8 0 0 0 8 0C136.4 228.9 240 172 240 102a62 62 0 0 0-62-62Z"/></svg><span class="sr-only">love</span> by Fast Webs</p>
@@ -65,13 +65,13 @@
 
     @include('partials.routes')
     <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
-    <script src="{{ asset('js/icons.js?v=1.9.8') }}"></script>
-    <script src="{{ asset('js/core.js?v=1.9.8') }}"></script>
-    <script src="{{ asset('js/admin.js?v=1.9.8') }}"></script>
-    <script src="{{ asset('js/admin-people.js?v=1.9.8') }}"></script>
-    <script src="{{ asset('js/admin-areas.js?v=1.9.8') }}"></script>
-    <script src="{{ asset('js/admin-money.js?v=1.9.8') }}"></script>
-    <script src="{{ asset('js/qr.js?v=1.9.8') }}"></script>
-    <script src="{{ asset('js/admin-setup.js?v=1.9.8') }}"></script>
+    <script src="{{ asset('js/icons.js?v=1.9.11') }}"></script>
+    <script src="{{ asset('js/core.js?v=1.9.11') }}"></script>
+    <script src="{{ asset('js/admin.js?v=1.9.11') }}"></script>
+    <script src="{{ asset('js/admin-people.js?v=1.9.11') }}"></script>
+    <script src="{{ asset('js/admin-areas.js?v=1.9.11') }}"></script>
+    <script src="{{ asset('js/admin-money.js?v=1.9.11') }}"></script>
+    <script src="{{ asset('js/qr.js?v=1.9.11') }}"></script>
+    <script src="{{ asset('js/admin-setup.js?v=1.9.11') }}"></script>
 </body>
 </html>

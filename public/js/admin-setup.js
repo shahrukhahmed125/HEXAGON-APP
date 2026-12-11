@@ -262,8 +262,8 @@
       '<div style="display:flex;justify-content:flex-end;margin-top:18px"><button type="submit" class="btn btn--sm">' + ic('megaphone', 'ic--s') + 'Send announcement</button></div></div></form>';
 
     html += '<section class="panel" id="set-maintenance"><div class="panel__head"><h3 class="panel__title">Maintenance</h3></div><div class="panel__body">' +
+      '<div class="field" style="margin-bottom:16px"><span class="label" id="maint-switch-label">Maintenance mode</span><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button type="button" class="switch" role="switch" aria-labelledby="maint-switch-label" aria-checked="' + (String(s.maintenance_mode) === '1' ? 'true' : 'false') + '" data-maintenance></button><span class="t-sm t-muted">On blocks customers, workers and supervisors with a maintenance screen. Admins keep full access.</span></div></div>' +
       '<dl class="kv" style="margin-bottom:16px"><dt>Phone notifications</dt><dd>' + (r.push_ready ? '<span class="pill pill--go">Ready</span>' : '<span class="pill pill--amber">Keys not created</span>') + '</dd><dt>Scheduled tasks last ran</dt><dd>' + e(r.cron_last ? f.ago(r.cron_last) : 'Never') + '</dd></dl>' +
-      '<p class="t-sm t-2" style="margin-bottom:8px">Add a cron job in cPanel to run every 10 minutes:</p><div class="code-block">*/10 * * * * php ' + e(r.cron_path) + ' &gt;/dev/null 2&gt;&amp;1</div>' +
       '<div class="callout__actions" style="margin-top:16px"><button type="button" class="btn btn--sm btn--soft" data-cron>' + ic('refresh', 'ic--s') + 'Run tasks now</button><a class="btn btn--sm btn--soft" href="' + HX.getRouteUrl('a.backup') + '" download>' + ic('database', 'ic--s') + 'Download backup</a>' +
       '<button type="button" class="btn btn--sm btn--soft" data-export="visits" data-month="' + HX.today().slice(0, 7) + '">' + ic('download', 'ic--s') + 'Export this month’s visits</button><button type="button" class="btn btn--sm btn--soft" data-audit>' + ic('list-bullets', 'ic--s') + 'Activity log</button>' +
       (r.has_sample ? '<button type="button" class="btn btn--sm btn--danger" data-sample-clear>' + ic('trash', 'ic--s') + 'Remove sample data</button>' : '') + '</div>' +
@@ -293,6 +293,13 @@
       HX.busy($form.find('[type="submit"]'), p).then(function () { HX.toast('Settings saved', { type: 'go' }); }, function (err) {
         if (err.field && err.field.indexOf('plan_') === 0) { HX.showError($form, err); } else { HX.showError($form, err); }
       });
+    });
+
+    $view.find('[data-maintenance]').on('switch:change', function (ev, on) {
+      var $sw = $(this);
+      HX.post('a.settings_save', { settings: { maintenance_mode: on ? 1 : 0 } }).then(function () {
+        HX.toast(on ? 'Maintenance mode is on — other roles are blocked' : 'Maintenance mode is off', { type: 'go' });
+      }, function () { $sw.attr('aria-checked', on ? 'false' : 'true'); });
     });
 
     $view.find('[data-test-mail]').on('click', function () {

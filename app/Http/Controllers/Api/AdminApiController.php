@@ -2477,15 +2477,18 @@ class AdminApiController extends Controller
 
     public function audit(Request $request)
     {
-        return $this->ok([
-            'items' => [
-                ['id' => 9, 'name' => 'Admin', 'action' => 'invoice.marked_paid', 'detail' => 'HX-2026-0007 marked paid by JazzCash', 'created_at' => now()->subHours(3)->toDateTimeString()],
-                ['id' => 8, 'name' => 'Admin', 'action' => 'customer.suspended', 'detail' => 'Bilal Ahmed suspended for overdue invoice HX-2026-0011', 'created_at' => now()->subDay()->toDateTimeString()],
-                ['id' => 7, 'name' => 'System', 'action' => 'invoice.sent', 'detail' => 'HX-2026-0008 sent to Rayyan Chaudhry', 'created_at' => now()->subDay()->subHours(5)->toDateTimeString()],
-                ['id' => 6, 'name' => 'Admin', 'action' => 'visit.status', 'detail' => 'Visit #1 marked done', 'created_at' => now()->subHours(6)->toDateTimeString()],
-                ['id' => 5, 'name' => 'System', 'action' => 'complaint.created', 'detail' => 'Complaint on ISB-771 from Ahmed Raza', 'created_at' => now()->subDays(2)->toDateTimeString()],
-            ],
-        ]);
+        $items = DB::table('audit_logs')
+            ->leftJoin('users', 'users.id', '=', 'audit_logs.user_id')
+            ->orderByDesc('audit_logs.id')->limit(100)
+            ->get(['audit_logs.id', 'users.name', 'audit_logs.action', 'audit_logs.detail', 'audit_logs.created_at'])
+            ->map(fn ($r) => [
+                'id' => $r->id,
+                'name' => $r->name ?? 'System',
+                'action' => preg_replace('/^admin\.data\./', '', (string) $r->action),
+                'detail' => $r->detail,
+                'created_at' => (string) $r->created_at,
+            ])->all();
+        return $this->ok(['items' => $items]);
     }
 
     /* ============================== SETTINGS / SYSTEM ============================== */
@@ -2500,9 +2503,9 @@ class AdminApiController extends Controller
             'php' => PHP_VERSION,
             'hours' => $hours,
             'cron_path' => 'php artisan schedule:run',
-            'cron_last' => now()->subMinutes(4)->toDateTimeString(),
+            'cron_last' => Cache::get('hx_cron_last'),
             'push_ready' => (bool) config('services.vapid.public'),
-            'has_sample' => Cache::get('hx_has_sample', true),
+            'has_sample' => $this->hasSampleData(),
         ]);
     }
 
@@ -2510,38 +2513,130 @@ class AdminApiController extends Controller
     {
         $incoming = $request->input('settings', []);
         $planPrices = $request->input('plan_prices', []);
-        $current = Cache::get('hx_admin_settings', []);
+        unset($incoming['app_url']);
 
+        // Checkboxes arrive as an array; every consumer expects a CSV string.
+        if (isset($incoming['service_days']) && is_array($incoming['service_days'])) {
+            $incoming['service_days'] = implode(',', array_map('intval', $incoming['service_days']));
+        }
         if (isset($incoming['qr_discounts'])) {
-            Cache::put('hx_qr_discounts', (int) $incoming['qr_discounts'], now()->addDays(30));
+            Cache::put('hx_qr_discounts', (int) $incoming['qr_discounts'], now()->addDays(365));
         }
-        unset($incoming['qr_discounts'], $incoming['app_url']);
-
-        $merged = array_merge($current, $incoming);
         if (is_array($planPrices) && $planPrices) {
-            $merged['plan_prices'] = array_merge($current['plan_prices'] ?? ['1' => 4500, '2' => 8000, '3' => 10500], $planPrices);
+            $incoming['plan_prices'] = $planPrices;
         }
-        Cache::put('hx_admin_settings', $merged, now()->addDays(30));
+
+        foreach ($incoming as $key => $value) {
+            $row = ['value' => json_encode($value), 'updated_at' => now()];
+            if (DB::table('settings')->where('key', $key)->exists()) {
+                DB::table('settings')->where('key', $key)->update($row);
+            } else {
+                DB::table('settings')->insert($row + ['key' => $key, 'created_at' => now()]);
+            }
+        }
+        Cache::forget('hx_admin_settings');
 
         return $this->ok(['saved' => true]);
     }
 
+    /** Phone numbers the demo seeder creates — used to find removable sample data. */
+    private const SAMPLE_PHONES = [
+        '0300-0000101', '0300-0000102', '0300-4445566', '0300-7776655',
+        '1603-1379502', '0300-0000201', '0314-6556714', '0300-6665544',
+        '0300-0000209', '0300-0000210', '0300-1234567',
+    ];
+
+    private function hasSampleData(): bool
+    {
+        return User::whereIn('phone', self::SAMPLE_PHONES)->exists();
+    }
+
     public function broadcast(Request $request)
     {
-        $d = $this->d();
-        $audience = $request->input('audience', 'everyone');
-        $sent = $audience === 'customers' ? count($d['customers']) : ($audience === 'employees' ? count($d['employees']) : count($d['customers']) + count($d['employees']));
-        return $this->ok(['sent' => $sent]);
+        $v = Validator::make($request->all(), [
+            'audience' => 'required|string|in:customers,employees,everyone',
+            'title' => 'required|string|max:80',
+            'body' => 'required|string|max:400',
+        ]);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        $title = trim((string) $request->input('title'));
+        $body = trim((string) $request->input('body'));
+        $audience = $request->input('audience');
+
+        $userIds = match ($audience) {
+            'customers' => User::role('customer')->where('status', '!=', 'disabled')->pluck('id'),
+            'employees' => User::whereHas('roles', fn ($q) => $q->whereIn('name', ['employee', 'supervisor']))
+                ->where('status', '!=', 'disabled')->pluck('id'),
+            default => User::whereHas('roles', fn ($q) => $q->whereIn('name', ['customer', 'employee', 'supervisor']))
+                ->where('status', '!=', 'disabled')->pluck('id'),
+        };
+
+        $userIds->each(fn ($id) => \App\Services\Notifier::to((int) $id, 'announce', $title, $body));
+
+        return $this->ok(['sent' => $userIds->count()]);
     }
 
     public function cronRun(Request $request)
     {
-        return $this->ok(['log' => ['Invoices checked', 'Renewal reminders sent', 'Visits planned for tomorrow', 'Missed-visit notices sent']]);
+        $log = [];
+        $overdue = $this->billingSvc()->cronOverdue();
+        $log[] = 'Overdue invoices: ' . $overdue['notices'] . ' notices, ' . $overdue['fines'] . ' fines, ' . $overdue['suspended'] . ' suspensions';
+
+        $visits = app(Visits::class);
+        foreach ([now()->toDateString(), now()->addDay()->toDateString()] as $dt) {
+            $visits->ensure($dt);
+        }
+        $log[] = 'Visits ensured for today and tomorrow';
+
+        Cache::put('hx_cron_last', now()->toDateTimeString(), now()->addDays(365));
+        return $this->ok(['log' => $log]);
     }
 
     public function sampleClear(Request $request)
     {
-        Cache::put('hx_has_sample', false, now()->addDays(30));
+        $userIds = User::whereIn('phone', self::SAMPLE_PHONES)->pluck('id')->all();
+        if (! $userIds) {
+            return $this->ok(['message' => 'No sample data found.']);
+        }
+        $customerIds = DB::table('customers')->whereIn('user_id', $userIds)->pluck('id')->all();
+        $carIds = $customerIds ? DB::table('cars')->whereIn('customer_id', $customerIds)->pluck('id')->all() : [];
+        $employeeIds = DB::table('employees')->whereIn('user_id', $userIds)->pluck('id')->all();
+
+        DB::transaction(function () use ($userIds, $customerIds, $carIds, $employeeIds) {
+            foreach ([
+                ['notifications', 'user_id', $userIds],
+                ['push_subs', 'user_id', $userIds],
+                ['model_has_roles', 'model_id', $userIds],
+                ['model_has_permissions', 'model_id', $userIds],
+            ] as [$table, $col, $ids]) {
+                DB::table($table)->whereIn($col, $ids)->delete();
+            }
+            if ($carIds) {
+                foreach (['visits', 'interior_requests', 'slot_changes', 'slot_overrides', 'pressure_recs'] as $t) {
+                    DB::table($t)->whereIn('car_id', $carIds)->delete();
+                }
+                DB::table('cars')->whereIn('id', $carIds)->delete();
+            }
+            if ($customerIds) {
+                DB::table('invoices')->whereIn('customer_id', $customerIds)->delete();
+                DB::table('complaints')->whereIn('customer_id', $customerIds)->delete();
+                DB::table('night_requests')->whereIn('customer_id', $customerIds)->delete();
+                DB::table('perk_uses')->whereIn('customer_id', $customerIds)->delete();
+                DB::table('customers')->whereIn('id', $customerIds)->delete();
+            }
+            if ($employeeIds) {
+                DB::table('attendance')->whereIn('employee_id', $userIds)->delete();
+                DB::table('leaves')->whereIn('employee_id', $userIds)->delete();
+                DB::table('advances')->whereIn('employee_id', $employeeIds)->delete();
+                DB::table('payslips')->whereIn('employee_id', $employeeIds)->delete();
+                DB::table('employees')->whereIn('id', $employeeIds)->delete();
+            }
+            DB::table('users')->whereIn('id', $userIds)->delete();
+        });
+
+        Cache::forget('hx_has_sample');
         return $this->ok(['message' => 'Sample data removed.']);
     }
 
@@ -2549,15 +2644,40 @@ class AdminApiController extends Controller
     {
         $kind = $request->query('kind', 'customers');
         $month = $request->query('month', '');
-        $d = $this->d();
         $filename = 'hexagon-' . $kind . ($month ? '-' . $month : '') . '.csv';
 
         $rows = match ($kind) {
-            'customers' => array_map(fn ($c) => [$c['name'], $c['phone_local'], $c['area'], $c['plan'], $c['price']], $d['customers']),
-            'visits' => array_map(fn ($v) => [$v['date'], $v['plate'], $v['slot_label'], $v['status']], $d['visits']),
-            'invoices' => array_map(fn ($i) => [$i['number'], $i['customer']['name'], $i['total'], $i['status'], $i['due_date']], $d['invoices']),
-            'payroll' => array_map(fn ($l) => [$l['name'], $l['month'], $l['net'], $l['status']], $this->payrollLines($d)),
-            'attendance' => array_map(fn ($x) => [$x['name'], $x['in_at'], $x['out_at']], $d['employees']),
+            'customers' => DB::table('customers')
+                ->join('users', 'users.id', '=', 'customers.user_id')
+                ->orderBy('users.name')
+                ->get(['users.name', 'users.phone', 'customers.area'])
+                ->map(fn ($r) => [$r->name, $r->phone, $r->area ?? ''])->all(),
+            'visits' => DB::table('visits')
+                ->join('cars', 'cars.id', '=', 'visits.car_id')
+                ->join('customers', 'customers.id', '=', 'cars.customer_id')
+                ->join('users', 'users.id', '=', 'customers.user_id')
+                ->where('visits.date', 'like', $month . '%')
+                ->orderBy('visits.date')->orderBy('visits.slot')
+                ->get(['visits.date', 'cars.plate', 'visits.slot', 'visits.status', 'users.name as customer'])
+                ->map(fn ($r) => [$r->date, $r->plate, $r->slot, $r->status, $r->customer])->all(),
+            'invoices' => DB::table('invoices')
+                ->join('customers', 'customers.id', '=', 'invoices.customer_id')
+                ->join('users', 'users.id', '=', 'customers.user_id')
+                ->orderByDesc('invoices.id')->limit(2000)
+                ->get(['invoices.number', 'users.name', 'invoices.total', 'invoices.status', 'invoices.due_date'])
+                ->map(fn ($r) => [$r->number, $r->name, $r->total, $r->status, $r->due_date])->all(),
+            'payroll' => DB::table('payslips')
+                ->join('employees', 'employees.id', '=', 'payslips.employee_id')
+                ->join('users', 'users.id', '=', 'employees.user_id')
+                ->where('payslips.month', $month ?: now()->format('Y-m'))
+                ->get(['users.name', 'payslips.month', 'payslips.status', 'payslips.paid_at'])
+                ->map(fn ($r) => [$r->name, $r->month, $r->status, $r->paid_at ?? ''])->all(),
+            'attendance' => DB::table('attendance')
+                ->join('users', 'users.id', '=', 'attendance.employee_id')
+                ->where('attendance.date', 'like', $month . '%')
+                ->orderBy('attendance.date')
+                ->get(['users.name', 'attendance.date', 'attendance.in_at', 'attendance.out_at'])
+                ->map(fn ($r) => [$r->name, $r->date, $r->in_at ?? '', $r->out_at ?? ''])->all(),
             default => [],
         };
 
@@ -2569,29 +2689,63 @@ class AdminApiController extends Controller
         return $this->ok(['filename' => $filename, 'csv' => $csv]);
     }
 
-    private function payrollLines(array $d): array
-    {
-        $svc = $this->payroll();
-        return Employee::with('user')->get()
-            ->map(fn ($e) => [$e->user->name ?? '', $d['month'], $svc->line($e, $d['month'])['net'], 'open'])
-            ->all();
-    }
-
     public function testEmail(Request $request)
     {
-        return $this->ok(['message' => 'Test email saved to the outbox (mail_mode is log).']);
+        $v = Validator::make($request->all(), ['to' => 'required|email']);
+        if ($v->fails()) {
+            return $this->invalid($v);
+        }
+        $to = $request->input('to');
+        $s = $this->settingsData();
+        $subject = 'HEXAGON test email';
+        $text = "This is a test email from " . ($s['business_name'] ?? 'HEXAGON') . ". If you received it, email delivery is working.";
+
+        if (($s['mail_mode'] ?? 'log') === 'mail') {
+            try {
+                \Illuminate\Support\Facades\Mail::raw($text, function ($m) use ($to, $subject, $s) {
+                    $m->to($to)->subject($subject);
+                    if (! empty($s['mail_from'])) {
+                        $m->from($s['mail_from'], $s['business_name'] ?? 'HEXAGON');
+                    }
+                });
+                return $this->ok(['message' => 'Test email sent to ' . $to . '.']);
+            } catch (\Throwable $e) {
+                return $this->fail('Email failed: ' . $e->getMessage(), 500);
+            }
+        }
+        \Illuminate\Support\Facades\Log::info('HEXAGON test email (log mode)', ['to' => $to, 'subject' => $subject]);
+        return $this->ok(['message' => 'Mail mode is "log" — the test email was written to the log instead of being sent.']);
     }
 
     public function backup(Request $request)
     {
-        $backupData = [
-            'timestamp' => now()->toISOString(),
-            'version' => '1.9.0',
-            'app' => 'HEXAGON',
-        ];
-        return response()->json($backupData)
-            ->header('Content-Type', 'application/json')
-            ->header('Content-Disposition', 'attachment; filename="hexagon_backup_' . now()->format('Y-m-d_H-i-s') . '.json"');
+        $pdo = DB::connection()->getPdo();
+        $driver = DB::connection()->getDriverName();
+        $db = DB::connection()->getDatabaseName();
+        $sql = '-- HEXAGON backup ' . now()->toDateTimeString() . PHP_EOL . '-- Database: ' . $db . PHP_EOL . PHP_EOL;
+        $tables = $driver === 'sqlite'
+            ? array_map(fn ($r) => array_values((array) $r)[0], DB::select("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
+            : array_map(fn ($r) => array_values((array) $r)[0], DB::select('SHOW TABLES'));
+
+        foreach ($tables as $table) {
+            $sql .= 'DROP TABLE IF EXISTS `' . $table . '`;' . PHP_EOL;
+            $create = $driver === 'sqlite'
+                ? DB::select("SELECT sql FROM sqlite_master WHERE name = ?", [$table])[0]->sql ?? ''
+                : DB::select('SHOW CREATE TABLE `' . $table . '`')[0]->{'Create Table'} ?? '';
+            $sql .= $create . ';' . PHP_EOL . PHP_EOL;
+            foreach (DB::table($table)->get() as $row) {
+                $cols = implode(',', array_map(fn ($c) => '`' . $c . '`', array_keys((array) $row)));
+                $vals = implode(',', array_map(fn ($v) => $v === null ? 'NULL' : $pdo->quote((string) $v), array_values((array) $row)));
+                $sql .= 'INSERT INTO `' . $table . '` (' . $cols . ') VALUES (' . $vals . ');' . PHP_EOL;
+            }
+            $sql .= PHP_EOL;
+        }
+
+        $filename = 'hexagon-backup-' . now()->format('Y-m-d_H-i-s') . '.sql';
+        return response($sql, 200, [
+            'Content-Type' => 'application/sql',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+        ]);
     }
 
     /* ============================== USERS / MISC ============================== */

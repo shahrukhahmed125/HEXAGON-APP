@@ -59,7 +59,8 @@
 }
 
 .side__foot { margin-top: auto; padding: 16px 8px 0; border-top: 1px solid var(--on-stage-line); }
-.side__me { display: flex; align-items: center; gap: 10px; }
+.side__me { display: flex; align-items: center; gap: 10px; cursor: pointer; border-radius: 12px; padding: 8px; margin: -8px; transition: background .15s; }
+.side__me:hover, .side__me:focus-visible { background: rgba(244, 245, 247, 0.08); outline: none; }
 .side__me .avatar { background: rgba(244, 245, 247, 0.12); }
 .side__me-name { font-weight: 600; font-size: var(--fs-md); }
 .side__me-role { font-size: var(--fs-xs); color: var(--on-stage-3); }

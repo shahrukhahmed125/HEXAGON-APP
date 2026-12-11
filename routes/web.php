@@ -33,7 +33,7 @@ Route::prefix('auth')->name('auth.')->group(function () {
 });
 
 // Customer data endpoints (JSON for JavaScript)
-Route::prefix('customer/data')->name('customer.data.')->middleware(['auth', 'role:customer'])->group(function () {
+Route::prefix('customer/data')->name('customer.data.')->middleware(['auth', 'role:customer', 'maintenance'])->group(function () {
     Route::get('/home', [CustomerApiController::class, 'home'])->name('home');
     Route::get('/visit/{id}', [CustomerApiController::class, 'visit'])->name('visit');
     Route::get('/calendar', [CustomerApiController::class, 'calendar'])->name('calendar');
@@ -60,7 +60,7 @@ Route::prefix('customer/data')->name('customer.data.')->middleware(['auth', 'rol
 });
 
 // Employee data endpoints (JSON for JavaScript)
-Route::prefix('employee/data')->name('employee.data.')->middleware(['auth', 'role:employee|supervisor'])->group(function () {
+Route::prefix('employee/data')->name('employee.data.')->middleware(['auth', 'role:employee|supervisor', 'maintenance'])->group(function () {
     Route::get('/home', [EmployeeApiController::class, 'home'])->name('home');
     Route::post('/clock', [EmployeeApiController::class, 'clock'])->name('clock');
     Route::get('/attendance', [EmployeeApiController::class, 'attendance'])->name('attendance');
@@ -75,7 +75,7 @@ Route::prefix('employee/data')->name('employee.data.')->middleware(['auth', 'rol
 });
 
 // Admin data endpoints (JSON for JavaScript)
-Route::prefix('admin/data')->name('admin.data.')->middleware(['auth', 'role:admin'])->group(function () {
+Route::prefix('admin/data')->name('admin.data.')->middleware(['auth', 'role:admin', 'audit.admin'])->group(function () {
     Route::get('/dashboard', [AdminApiController::class, 'dashboard'])->name('dashboard');
     Route::get('/board', [AdminApiController::class, 'board'])->name('board');
     Route::get('/areas', [AdminApiController::class, 'areas'])->name('areas');
@@ -174,7 +174,7 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
 });
 
 // Customer page routes
-Route::middleware(['auth', 'role:customer'])->prefix('customer')->name('customer.')->group(function () {
+Route::middleware(['auth', 'role:customer', 'maintenance'])->prefix('customer')->name('customer.')->group(function () {
     Route::get('/dashboard', [CustomerController::class, 'dashboard'])->name('dashboard');
     Route::get('/today', [CustomerController::class, 'today'])->name('today');
     Route::get('/calendar', [CustomerController::class, 'calendar'])->name('calendar');
@@ -184,7 +184,7 @@ Route::middleware(['auth', 'role:customer'])->prefix('customer')->name('customer
 });
 
 // Employee page routes
-Route::middleware(['auth', 'role:employee|supervisor'])->prefix('employee')->name('employee.')->group(function () {
+Route::middleware(['auth', 'role:employee|supervisor', 'maintenance'])->prefix('employee')->name('employee.')->group(function () {
     Route::get('/dashboard', [EmployeeController::class, 'dashboard'])->name('dashboard');
     Route::get('/today', [EmployeeController::class, 'today'])->name('today');
     Route::get('/clock', [EmployeeController::class, 'clock'])->name('clock');
@@ -193,7 +193,7 @@ Route::middleware(['auth', 'role:employee|supervisor'])->prefix('employee')->nam
 });
 
 // Supervisor page routes
-Route::middleware(['auth', 'role:supervisor'])->prefix('supervisor')->name('supervisor.')->group(function () {
+Route::middleware(['auth', 'role:supervisor', 'maintenance'])->prefix('supervisor')->name('supervisor.')->group(function () {
     Route::get('/dashboard', [SupervisorController::class, 'dashboard'])->name('dashboard');
     Route::get('/teams', [SupervisorController::class, 'teams'])->name('teams');
     Route::get('/employees', [SupervisorController::class, 'employees'])->name('employees');

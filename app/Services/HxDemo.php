@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Shared fictional HEXAGON dataset.
@@ -181,10 +182,44 @@ class HxDemo
             'geo_max_accuracy' => 80,
             'mail_mode' => 'log',
             'mail_from' => 'billing@hexagon.pk',
+            'maintenance_mode' => '0',
             'qr_discounts' => Cache::get('hx_qr_discounts', 0),
         ];
+        $merged = $base;
         $cached = Cache::get('hx_admin_settings');
-        return is_array($cached) ? array_merge($base, $cached) : $base;
+        if (is_array($cached)) {
+            $merged = array_merge($merged, $cached);
+        }
+        // Admin-saved overrides live in the settings table (JSON values).
+        try {
+            $rows = DB::table('settings')->pluck('value', 'key');
+            $overrides = [];
+            foreach ($rows as $k => $v) {
+                $decoded = json_decode((string) $v, true);
+                if ($decoded !== null || $v === 'null') {
+                    $overrides[$k] = $decoded;
+                }
+            }
+            if ($overrides) {
+                $merged = array_merge($merged, $overrides);
+            }
+            // plan_prices keys are '1','2','3' — array_merge would renumber them,
+            // so merge sub-keys with array_replace instead.
+            $planOverride = $overrides['plan_prices'] ?? ($cached['plan_prices'] ?? null);
+            if (is_array($planOverride)) {
+                $merged['plan_prices'] = array_replace($base['plan_prices'], $planOverride);
+            }
+        } catch (\Throwable $e) {
+            // settings table not migrated yet — fall back to defaults
+        }
+        // On/off flags are compared as '1'/'0' strings across the app; DB JSON
+        // decodes them as ints, so normalise back to strings.
+        foreach (['night_service', 'pressure_recs_on', 'qr_discounts', 'maintenance_mode'] as $flag) {
+            if (isset($merged[$flag])) {
+                $merged[$flag] = (string) $merged[$flag];
+            }
+        }
+        return $merged;
     }
 
     public function business(): array
