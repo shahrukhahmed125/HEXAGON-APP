@@ -37,7 +37,7 @@ class RoleAndUserSeeder extends Seeder
             ]
         );
         $admin->email = 'admin@hexagon.pk';
-        $admin->password = Hash::make('aDmIn@321hEx');
+        $admin->password = Hash::make('hexagon-demo');
         $admin->save();
         $admin->assignRole($adminRole);
 

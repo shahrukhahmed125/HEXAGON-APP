@@ -96,6 +96,50 @@
     HX.confirm({ title: 'Sign out?', text: 'You’ll need your password to sign back in.', ok: 'Sign out', danger: true }).then(function (yes) { if (yes) { HX.signOut(); } });
   });
 
+  /* ---------- Account: name/email + password (sidebar profile block) ---------- */
+  function openAccount() {
+    var u = HX.state.me || {};
+    var sh = HX.sheet({
+      title: 'Your account',
+      body: '<form novalidate id="acct-form"><div class="field"><label class="label" for="ac-name">Full name</label><input class="input" id="ac-name" name="name" autocomplete="name" value="' + e(u.name || '') + '" required></div>' +
+        '<div class="field"><label class="label" for="ac-email">Email</label><input class="input" id="ac-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" value="' + e(u.email || '') + '"><p class="field__hint">Receipts and alerts can be sent here.</p></div>' +
+        '<p class="t-sm t-muted" style="margin-top:6px">Mobile number: ' + e(u.phone_local || u.phone || '') + '</p><button type="submit" hidden></button></form>',
+      foot: '<button type="button" class="btn btn--ghost" data-acct-pass>Change password</button><button type="button" class="btn" data-save>Save</button>'
+    });
+    var save = function () {
+      var $form = sh.$body.find('#acct-form');
+      HX.busy(sh.$foot.find('[data-save]'), HX.submit($form, 'auth.profile')).then(function (r) {
+        HX.state.me = r.user;
+        $('#me-name').text(r.user.name);
+        sh.close();
+        HX.toast('Account updated', { type: 'go' });
+      }, function () {});
+    };
+    sh.$el.on('click', '[data-save]', save).on('submit', '#acct-form', function (ev) { ev.preventDefault(); save(); });
+    sh.$el.on('click', '[data-acct-pass]', function () {
+      sh.close();
+      var p = HX.sheet({
+        title: 'Change password',
+        body: '<form novalidate><input type="text" name="username" autocomplete="username" value="' + e(u.phone_local || u.phone || '') + '" hidden>' +
+          '<div class="field"><label class="label" for="pw-cur">Current password</label><input class="input" id="pw-cur" name="current" type="password" autocomplete="current-password" required></div>' +
+          '<div class="field"><label class="label" for="pw-new">New password</label><input class="input" id="pw-new" name="password" type="password" autocomplete="new-password" minlength="8" required><p class="field__hint">At least 8 characters.</p></div><button type="submit" hidden></button></form>',
+        foot: '<button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="button" class="btn" data-save>Change password</button>'
+      });
+      var psave = function () {
+        var $form = p.$body.find('form');
+        HX.busy(p.$foot.find('[data-save]'), HX.submit($form, 'auth.password')).then(function () { p.close(); HX.toast('Password changed', { type: 'go' }); }, function () {});
+      };
+      p.$el.on('click', '[data-save]', psave).on('submit', 'form', function (ev) { ev.preventDefault(); psave(); });
+    });
+  }
+  $(d).on('click', '[data-admin-profile]', function (ev) {
+    if ($(ev.target).closest('button').length) { return; }
+    openAccount();
+  });
+  $(d).on('keydown', '[data-admin-profile]', function (ev) {
+    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openAccount(); }
+  });
+
   $(d).on('click', 'tr[data-href], [data-href]', function (ev) {
     if ($(ev.target).closest('a, button, input, select, label').length) { return; }
     HX.router.go($(this).data('href'));
