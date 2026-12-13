@@ -201,50 +201,50 @@ Route::middleware(['auth', 'role:supervisor', 'maintenance'])->prefix('superviso
 });
 
 
-Route::get('/run-migrations', function () {
-    Artisan::call('migrate', ['--force' => true]);
+// Route::get('/run-migrations', function () {
+//     Artisan::call('migrate', ['--force' => true]);
 
-    return nl2br(Artisan::output());
-});
+//     return nl2br(Artisan::output());
+// });
 
-Route::get('/fresh-migrations', function () {
-    Artisan::call('migrate:fresh', ['--force' => true]);
+// Route::get('/fresh-migrations', function () {
+//     Artisan::call('migrate:fresh', ['--force' => true]);
 
-    return nl2br(Artisan::output());
-});
+//     return nl2br(Artisan::output());
+// });
 
 
-Route::get('/run-seeders', function () {
-    Artisan::call('db:seed', ['--force' => true]);
+// Route::get('/run-seeders', function () {
+//     Artisan::call('db:seed', ['--force' => true]);
 
-    return nl2br(Artisan::output());
-});
+//     return nl2br(Artisan::output());
+// });
 
-Route::get('/storage-link', function () {
-    $target = storage_path('app/public');
-    $link = public_path('storage');
+// Route::get('/storage-link', function () {
+//     $target = storage_path('app/public');
+//     $link = public_path('storage');
 
-    if (file_exists($link)) {
-        return 'Storage link or directory already exists.';
-    }
+//     if (file_exists($link)) {
+//         return 'Storage link or directory already exists.';
+//     }
 
-    if (!File::exists($target)) {
-        return 'Storage target directory does not exist.';
-    }
+//     if (!File::exists($target)) {
+//         return 'Storage target directory does not exist.';
+//     }
 
-    File::link($target, $link);
+//     File::link($target, $link);
 
-    return 'Storage link created successfully.';
-});
+//     return 'Storage link created successfully.';
+// });
 
-Route::get('/optimize-app', function () {
-    Artisan::call('optimize');
+// Route::get('/optimize-app', function () {
+//     Artisan::call('optimize');
 
-    return nl2br(Artisan::output());
-});
+//     return nl2br(Artisan::output());
+// });
 
-Route::get('/clear-cache', function () {
-    Artisan::call('optimize:clear');
+// Route::get('/clear-cache', function () {
+//     Artisan::call('optimize:clear');
 
-    return nl2br(Artisan::output());
-});
+//     return nl2br(Artisan::output());
+// });
