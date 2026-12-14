@@ -232,9 +232,9 @@ Route::get('/storage-link', function () {
         return 'Storage target directory does not exist.';
     }
 
-    File::link($target, $link);
+    Artisan::call('storage:link');
 
-    return 'Storage link created successfully.';
+    return nl2br(Artisan::output());
 });
 
 Route::get('/optimize-app', function () {
