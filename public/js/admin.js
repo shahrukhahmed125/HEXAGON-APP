@@ -237,6 +237,10 @@
     });
     var $form = sh.$body.find('form');
     var submit = function () {
+      if (typeof A.uploadsPending === 'function' && A.uploadsPending() > 0) {
+        HX.toast('Please wait for the upload to finish, then save.', { type: 'stop' });
+        return;
+      }
       var extra = typeof o.extra === 'function' ? o.extra($form) : (o.extra || {});
       if (extra === false) { return; }
       var p = HX.submit($form, o.action, extra);

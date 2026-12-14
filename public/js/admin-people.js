@@ -393,6 +393,12 @@
       '<label class="btn btn--sm btn--soft" style="cursor:pointer">' + ic('upload', 'ic--s') + 'Upload<input type="file" accept="' + accept + '" data-kind="' + kind + '" hidden></label></div><input type="hidden" name="_up_' + name + '" value=""></div>';
   }
 
+  /* Uploads are async: the hidden _up_* field only gets the file id when the
+     upload finishes. Saving mid-upload would keep the old file, so track
+     in-flight uploads and make formSheet refuse to submit meanwhile. */
+  var pendingUploads = 0;
+  A.uploadsPending = function () { return pendingUploads; };
+
   $(d).on('change', '[data-upload] input[type="file"]', function () {
     var file = this.files && this.files[0];
     var $f = $(this).closest('[data-upload]');
@@ -400,13 +406,24 @@
     if (!file) { return; }
     var send = function (blob) {
       $f.find('[data-up-msg]').text('Uploading…');
+      pendingUploads++;
+      var $save = $f.closest('.sheet').find('[data-save]');
+      $save.prop('disabled', true);
+      var done = function () {
+        pendingUploads--;
+        if (pendingUploads <= 0) { $f.closest('.sheet').find('[data-save]').prop('disabled', false); }
+      };
       HX.upload(kind, blob).then(function (r) {
+        done();
         $f.find('input[type="hidden"]').val(r.id);
         $f.find('[data-up-msg]').html('Uploaded. <a href="' + e(r.url) + '" target="_blank" rel="noopener">View</a>');
         if (/^image\//.test(blob.type)) {
           $f.find('.upload-tile img, .upload-tile .list-row__icon').first().replaceWith('<img src="' + URL.createObjectURL(blob) + '" alt="">');
         }
-      }, function (err) { $f.find('[data-up-msg]').addClass('t-stop').text(err.message); });
+      }, function (err) {
+        done();
+        $f.find('[data-up-msg]').addClass('t-stop').text(err.message);
+      });
     };
     if (/^image\//.test(file.type)) { HX.photo.process(file, null).then(function (p) { send(p.blob); }, function (err) { HX.toast(err.message, { type: 'stop' }); }); } else { send(file); }
   });
