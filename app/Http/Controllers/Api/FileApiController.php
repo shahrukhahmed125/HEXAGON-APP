@@ -64,7 +64,16 @@ class FileApiController extends Controller
 
         $ext = $mime === 'application/pdf' ? 'pdf' : $allowed[$mime];
         $rel = 'uploads/' . now()->format('Y/m') . '/' . Str::random(24) . '.' . $ext;
-        Storage::disk('local')->put($rel, file_get_contents($file->getRealPath()));
+        // The local disk is configured with 'throw' => false, so a failed write
+        // (unwritable storage on the server) returns false instead of throwing.
+        $stored = Storage::disk('local')->put($rel, file_get_contents($file->getRealPath()));
+        if ($stored === false) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'The file could not be stored on the server. Please contact support.',
+                'field' => 'file',
+            ], 500);
+        }
 
         $id = DB::table('files')->insertGetId([
             'user_id' => $user->id,
@@ -91,14 +100,25 @@ class FileApiController extends Controller
     {
         $file = DB::table('files')->where('id', (int) $id)->first();
 
-        if (!$file || !Storage::disk('local')->exists($file->path)) {
+        // Files live on the private local disk; fall back to public for anything
+        // stored there by older code paths.
+        $disk = null;
+        if ($file) {
+            if (Storage::disk('local')->exists($file->path)) {
+                $disk = 'local';
+            } elseif (Storage::disk('public')->exists($file->path)) {
+                $disk = 'public';
+            }
+        }
+
+        if (!$file || !$disk) {
             abort(404);
         }
 
         $user = Auth::user();
         abort_unless($this->canView($user, $file), 403);
 
-        return Storage::disk('local')->response($file->path, null, [
+        return Storage::disk($disk)->response($file->path, null, [
             'Content-Type' => $file->mime,
             'Cache-Control' => 'private, max-age=31536000, immutable',
             'X-Content-Type-Options' => 'nosniff',
