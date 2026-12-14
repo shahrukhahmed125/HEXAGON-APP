@@ -114,17 +114,75 @@ class FileApiController extends Controller
         if ($file->kind === 'avatar') {
             return true;
         }
-        // Customers may open the photo of an employee on the team that cleans their car.
+
+        // Who the file depicts: the uploader, or the employee it is attached to
+        // (profile photo / police document uploaded by an admin).
+        $subjectUserId = (int) $file->user_id;
+        $attachedEmp = DB::table('employees')->where('photo', $file->id)->orWhere('police_doc', $file->id)->first();
+        if ($attachedEmp) {
+            $subjectUserId = (int) $attachedEmp->user_id;
+        }
+
+        // Teams the viewer belongs to: own team + teams they supervise.
+        $viewerTeamIds = collect();
+        if ($user->hasRole('employee') || $user->hasRole('supervisor')) {
+            $own = DB::table('employees')->where('user_id', $user->id)->value('team_id');
+            if ($own) {
+                $viewerTeamIds->push((int) $own);
+            }
+            if ($user->hasRole('supervisor')) {
+                $viewerTeamIds = $viewerTeamIds->merge(DB::table('teams')->where('supervisor_id', $user->id)->pluck('id'));
+            }
+            $viewerTeamIds = $viewerTeamIds->map(fn ($t) => (int) $t)->unique()->values();
+        }
+
+        // 1) Staff: photos uploaded by, or attached to, someone on their teams.
+        if ($viewerTeamIds->isNotEmpty()) {
+            $subjectTeam = DB::table('employees')->where('user_id', $subjectUserId)->value('team_id');
+            if ($subjectTeam && $viewerTeamIds->contains((int) $subjectTeam)) {
+                return true;
+            }
+            // Visit photos (before/after/absent) and car photos on team cars.
+            $onTeamVisit = DB::table('visits as v')->join('cars as c', 'c.id', '=', 'v.car_id')
+                ->whereIn('c.team_id', $viewerTeamIds)
+                ->where(fn ($q) => $q->where('v.before_photo', $file->id)->orWhere('v.after_photo', $file->id)->orWhere('v.absent_photo', $file->id))
+                ->exists();
+            if ($onTeamVisit) {
+                return true;
+            }
+            if (DB::table('cars')->whereIn('team_id', $viewerTeamIds)->where('photo', $file->id)->exists()) {
+                return true;
+            }
+        }
+
+        // 2) Customers: photos from employees on their car's team, plus anything
+        //    attached to their own cars or those cars' visits.
         if ($user->hasRole('customer')) {
             $customerId = DB::table('customers')->where('user_id', $user->id)->value('id');
             if ($customerId) {
-                return (bool) DB::table('cars as c')
+                $onTeam = DB::table('cars as c')
                     ->join('employees as e', 'e.team_id', '=', 'c.team_id')
                     ->where('c.customer_id', $customerId)
-                    ->where('e.user_id', $file->user_id)
+                    ->where('e.user_id', $subjectUserId)
                     ->exists();
+                if ($onTeam) {
+                    return true;
+                }
+                $carIds = DB::table('cars')->where('customer_id', $customerId)->pluck('id');
+                if ($carIds->isNotEmpty()) {
+                    if (DB::table('cars')->whereIn('id', $carIds)->where('photo', $file->id)->exists()) {
+                        return true;
+                    }
+                    $onVisit = DB::table('visits')->whereIn('car_id', $carIds)
+                        ->where(fn ($q) => $q->where('before_photo', $file->id)->orWhere('after_photo', $file->id)->orWhere('absent_photo', $file->id))
+                        ->exists();
+                    if ($onVisit) {
+                        return true;
+                    }
+                }
             }
         }
+
         return false;
     }
 }

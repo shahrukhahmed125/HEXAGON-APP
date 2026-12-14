@@ -1,24 +1,24 @@
 /* HEXAGON app service worker: offline shell and phone notifications. */
-const VERSION = 'hx-1.9.11';
+const VERSION = 'hx-1.9.12';
 const SHELL = [
   './',
   'offline.html',
-  'css/app.css?v=1.9.11',
-  'css/pages.css?v=1.9.11',
-  'css/customer.css?v=1.9.11',
-  'css/employee.css?v=1.9.11',
-  'css/admin.css?v=1.9.11',
-  'js/icons.js?v=1.9.11',
-  'js/core.js?v=1.9.11',
-  'js/auth.js?v=1.9.11',
-  'js/customer.js?v=1.9.11',
-  'js/employee.js?v=1.9.11',
-  'js/admin.js?v=1.9.11',
-  'js/admin-people.js?v=1.9.11',
-  'js/admin-areas.js?v=1.9.11',
-  'js/admin-money.js?v=1.9.11',
-  'js/admin-setup.js?v=1.9.11',
-  'js/qr.js?v=1.9.11',
+  'css/app.css?v=1.9.12',
+  'css/pages.css?v=1.9.12',
+  'css/customer.css?v=1.9.12',
+  'css/employee.css?v=1.9.12',
+  'css/admin.css?v=1.9.12',
+  'js/icons.js?v=1.9.12',
+  'js/core.js?v=1.9.12',
+  'js/auth.js?v=1.9.12',
+  'js/customer.js?v=1.9.12',
+  'js/employee.js?v=1.9.12',
+  'js/admin.js?v=1.9.12',
+  'js/admin-people.js?v=1.9.12',
+  'js/admin-areas.js?v=1.9.12',
+  'js/admin-money.js?v=1.9.12',
+  'js/admin-setup.js?v=1.9.12',
+  'js/qr.js?v=1.9.12',
   'images/logo-mark.svg',
   'images/logo-wordmark.svg',
   'images/icon-192.png',
@@ -41,8 +41,10 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') { return; }
   const url = new URL(req.url);
-  // Live data, uploads, the installer and other sites always go to the network.
-  if (url.origin !== self.location.origin || url.pathname.includes('/upload') || url.pathname.endsWith('.php')) { return; }
+  // Live data, uploads, private files, the installer and other sites always go to the network.
+  // /file/* is per-user authorized content — caching it in CacheStorage leaks it across
+  // sessions and serves stale images after DB resets reuse file ids.
+  if (url.origin !== self.location.origin || url.pathname.includes('/upload') || url.pathname.startsWith('/file/') || url.pathname.endsWith('.php')) { return; }
 
   if (req.mode === 'navigate') {
     event.respondWith(
