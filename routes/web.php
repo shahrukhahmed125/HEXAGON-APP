@@ -220,28 +220,28 @@ Route::middleware(['auth', 'role:supervisor', 'maintenance'])->prefix('superviso
 //     return nl2br(Artisan::output());
 // });
 
-// Route::get('/storage-link', function () {
-//     $target = storage_path('app/public');
-//     $link = public_path('storage');
+Route::get('/storage-link', function () {
+    $target = storage_path('app/public');
+    $link = public_path('storage');
 
-//     if (file_exists($link)) {
-//         return 'Storage link or directory already exists.';
-//     }
+    if (file_exists($link)) {
+        return 'Storage link or directory already exists.';
+    }
 
-//     if (!File::exists($target)) {
-//         return 'Storage target directory does not exist.';
-//     }
+    if (!File::exists($target)) {
+        return 'Storage target directory does not exist.';
+    }
 
-//     File::link($target, $link);
+    File::link($target, $link);
 
-//     return 'Storage link created successfully.';
-// });
+    return 'Storage link created successfully.';
+});
 
-// Route::get('/optimize-app', function () {
-//     Artisan::call('optimize');
+Route::get('/optimize-app', function () {
+    Artisan::call('optimize');
 
-//     return nl2br(Artisan::output());
-// });
+    return nl2br(Artisan::output());
+});
 
 // Route::get('/clear-cache', function () {
 //     Artisan::call('optimize:clear');
